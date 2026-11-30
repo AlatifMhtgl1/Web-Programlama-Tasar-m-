@@ -2,21 +2,10 @@ import { useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import http from "../api/http";
 
-const ORNEK_SINAVLAR = [
-  {
-    id: 1,
-    dersKod: "BLM201",
-    dersAd: "Veri Yapıları",
-    tarih: "12.01.2027",
-    saat: "09:00 - 10:30",
-    salon: "Salon A-101",
-    siraNo: 14,
-  },
-];
-
 export default function StudentExamsPage() {
   const [sinavlar, setSinavlar] = useState([]);
   const [yukleniyor, setYukleniyor] = useState(true);
+  const [hata, setHata] = useState("");
 
   useEffect(() => {
     const yukle = async () => {
@@ -25,7 +14,8 @@ export default function StudentExamsPage() {
         const { data } = await http.get("/exams/my");
         setSinavlar(Array.isArray(data) ? data : []);
       } catch {
-        setSinavlar(ORNEK_SINAVLAR);
+        setSinavlar([]);
+        setHata("Sınav bilgileri alınamadı. Bağlantıyı kontrol edin.");
       } finally {
         setYukleniyor(false);
       }
@@ -40,6 +30,7 @@ export default function StudentExamsPage() {
         <h1 className="text-2xl font-bold text-slate-800">Sınav Takvimim</h1>
       </div>
 
+      {hata && <p className="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{hata}</p>}
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
         {yukleniyor ? (
           <p className="text-sm text-slate-500 py-4">Sınav bilgileri yükleniyor...</p>
@@ -79,3 +70,4 @@ export default function StudentExamsPage() {
     </div>
   );
 }
+

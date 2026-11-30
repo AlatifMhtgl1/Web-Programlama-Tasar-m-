@@ -1,51 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Calendar, CheckCircle2, Search, BookOpen, XCircle } from "lucide-react";
+import { AlertTriangle, Calendar, CheckCircle2, Search, BookOpen, XCircle, Download, Printer } from "lucide-react";
 import http from "../api/http";
 
 const GUNLER = ["Pzt", "Sal", "Car", "Per", "Cum"];
-
-const ORNEK_DERSLER = [
-  {
-    id: 1,
-    kod: "BLM201",
-    ad: "Veri Yapıları",
-    akademisyen: "Dr. Öğr. Üyesi Ahmet Kaya",
-    kontenjan: 40,
-    kayitliSayisi: 34,
-    kayitliMi: true,
-    saatler: [{ gun: "Pzt", baslangic: "09:00", bitis: "11:00", derslik: "D-101" }],
-  },
-  {
-    id: 2,
-    kod: "YMH305",
-    ad: "Web Programlama",
-    akademisyen: "Dr. Öğr. Üyesi Fulya Akdeniz",
-    kontenjan: 35,
-    kayitliSayisi: 28,
-    kayitliMi: false,
-    saatler: [{ gun: "Pzt", baslangic: "10:00", bitis: "12:00", derslik: "D-204" }],
-  },
-  {
-    id: 3,
-    kod: "MAT204",
-    ad: "Olasılık ve İstatistik",
-    akademisyen: "Doç. Dr. Mehmet Demir",
-    kontenjan: 30,
-    kayitliSayisi: 30,
-    kayitliMi: false,
-    saatler: [{ gun: "Sal", baslangic: "13:00", bitis: "15:00", derslik: "B-102" }],
-  },
-  {
-    id: 4,
-    kod: "YMH302",
-    ad: "Veritabanı Yönetim Sistemleri",
-    akademisyen: "Dr. Öğr. Üyesi Zeynep Arslan",
-    kontenjan: 45,
-    kayitliSayisi: 20,
-    kayitliMi: false,
-    saatler: [{ gun: "Car", baslangic: "09:00", bitis: "11:00", derslik: "D-105" }],
-  },
-];
 
 function saatDakikaya(saatStr) {
   const [saat, dk] = saatStr.split(":").map(Number);
@@ -66,8 +23,8 @@ export default function StudentPage() {
   const [kayitAcikMi, setKayitAcikMi] = useState(true);
   const [donemBilgisi, setDonemBilgisi] = useState("2026-2027 Güz Dönemi (Kayıt Açık)");
 
-  const dersleriYukle = async () => {
-    setYukleniyor(true);
+  const dersleriYukle = async (showLoading = true) => {
+    if (showLoading) setYukleniyor(true);
     try {
       const { data } = await http.get("/courses");
       if (Array.isArray(data)) {
@@ -78,15 +35,24 @@ export default function StudentPage() {
         if (data.termInfo) setDonemBilgisi(data.termInfo);
       }
     } catch {
-      // Backend henüz bağlı değilse sade örnek veri ile devam et
-      setDersler(ORNEK_DERSLER);
+      setDersler([]);
+      setMesaj({ tip: "hata", metin: "Dersler alınamadı. Sunucu bağlantısını kontrol edin." });
     } finally {
       setYukleniyor(false);
     }
   };
 
   useEffect(() => {
-    dersleriYukle();
+    let active = true;
+    http.get("/courses").then(({ data }) => {
+      if (!active) return;
+      setDersler(data?.courses || []);
+      if (typeof data?.enrollmentOpen === "boolean") setKayitAcikMi(data.enrollmentOpen);
+      if (data?.termInfo) setDonemBilgisi(data.termInfo);
+    }).catch(() => {
+      if (active) setMesaj({ tip: "hata", metin: "Dersler alınamadı. Sunucu bağlantısını kontrol edin." });
+    }).finally(() => { if (active) setYukleniyor(false); });
+    return () => { active = false; };
   }, []);
 
   const kayitliDersler = useMemo(() => dersler.filter((d) => d.kayitliMi), [dersler]);
@@ -129,6 +95,33 @@ export default function StudentPage() {
     );
   }, [dersler, arama]);
 
+  const pngIndir = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1500; canvas.height = 950;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#f5f8fc"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#142b4a"; ctx.font = "bold 36px Arial"; ctx.fillText("Haftalık ders programım", 60, 72);
+    ctx.fillStyle = "#64748b"; ctx.font = "18px Arial"; ctx.fillText(donemBilgisi, 60, 108);
+    const days = ["Pzt", "Sal", "Car", "Per", "Cum"];
+    const top = 150, width = 268, gap = 14;
+    days.forEach((day, index) => {
+      const x = 60 + index * (width + gap);
+      ctx.fillStyle = "#e8f2fb"; ctx.fillRect(x, top, width, 52);
+      ctx.fillStyle = "#17385e"; ctx.font = "bold 19px Arial"; ctx.fillText(day, x + 16, top + 33);
+      const blocks = kayitliDersler.flatMap((course) => (course.saatler || []).filter((slot) => slot.gun === day).map((slot) => ({ ...slot, kod: course.kod, ad: course.ad })));
+      blocks.sort((a, b) => a.baslangic.localeCompare(b.baslangic));
+      blocks.forEach((block, blockIndex) => {
+        const y = top + 68 + blockIndex * 132;
+        ctx.fillStyle = "#fff"; ctx.fillRect(x, y, width, 116);
+        ctx.strokeStyle = "#b9ddf5"; ctx.strokeRect(x, y, width, 116);
+        ctx.fillStyle = "#1682bd"; ctx.font = "bold 17px Arial"; ctx.fillText(block.baslangic + " – " + block.bitis, x + 14, y + 28);
+        ctx.fillStyle = "#1e293b"; ctx.font = "bold 16px Arial"; ctx.fillText(block.kod + " · " + block.ad.slice(0, 25), x + 14, y + 58);
+        ctx.fillStyle = "#64748b"; ctx.font = "14px Arial"; ctx.fillText("Derslik: " + block.derslik, x + 14, y + 88);
+      });
+    });
+    const link = document.createElement("a"); link.download = "haftalik-ders-programi.png"; link.href = canvas.toDataURL("image/png"); link.click();
+  };
+
   const handleKayitDegistir = async (ders) => {
     setMesaj(null);
 
@@ -168,29 +161,7 @@ export default function StudentPage() {
       }
       await dersleriYukle();
     } catch (err) {
-      // Backend bağlı değilken yerel durumu güncelle
-      if (!err.response) {
-        setDersler((prev) =>
-          prev.map((item) => {
-            if (item.id !== ders.id) return item;
-            if (item.kayitliMi) {
-              return { ...item, kayitliMi: false, kayitliSayisi: Math.max(0, item.kayitliSayisi - 1) };
-            }
-            return { ...item, kayitliMi: true, kayitliSayisi: item.kayitliSayisi + 1 };
-          })
-        );
-        setMesaj({
-          tip: "ok",
-          metin: ders.kayitliMi
-            ? `'${ders.kod}' dersi bırakıldı (yerel önizleme).`
-            : `'${ders.kod}' dersine kayıt olundu (yerel önizleme).`,
-        });
-      } else {
-        setMesaj({
-          tip: "hata",
-          metin: err.response?.data?.message || "İşlem sırasında bir hata oluştu.",
-        });
-      }
+      setMesaj({ tip: "hata", metin: err.response?.data?.message || "Kayıt sunucuya iletilemedi. Bağlantıyı kontrol edin." });
     } finally {
       setIslemId(null);
     }
@@ -203,8 +174,10 @@ export default function StudentPage() {
           <h1 className="text-2xl font-bold text-slate-800">Öğrenci Ders Seçimi ve Program</h1>
           <p className="text-sm text-slate-500">{donemBilgisi}</p>
         </div>
-        <div className="text-sm bg-sky-50 text-sky-800 border border-sky-200 px-3 py-1.5 rounded-lg font-medium">
-          Kayıtlı Ders: {kayitliDersler.length}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-sm bg-sky-50 text-sky-800 border border-sky-200 px-3 py-1.5 rounded-lg font-medium">Kayıtlı Ders: {kayitliDersler.length}</div>
+          <button type="button" onClick={pngIndir} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-sky-300"><Download className="h-4 w-4" /> PNG indir</button>
+          <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"><Printer className="h-4 w-4" /> PDF / Yazdır</button>
         </div>
       </div>
 
@@ -373,3 +346,4 @@ export default function StudentPage() {
     </div>
   );
 }
+
