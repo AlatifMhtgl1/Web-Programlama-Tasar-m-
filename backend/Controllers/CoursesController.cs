@@ -1,52 +1,35 @@
 using System.Security.Claims;
+using backend.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using backend.Data;
 
 namespace backend.Controllers;
 
-[ApiController]
-[Route("api/[controller]")]
-[Authorize]
-public class CoursesController : ControllerBase
+[ApiController, Route("api/[controller]"), Authorize]
+public class CoursesController(AppDbContext db) : ControllerBase
 {
-    private readonly AppDbContext _db;
-
-    public CoursesController(AppDbContext db)
-    {
-        _db = db;
-    }
-
     [HttpGet]
-    public async Task<IActionResult> GetCourses()
+    public async Task<IActionResult> GetCourses(CancellationToken cancellationToken)
     {
-        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        int.TryParse(userIdStr, out var userId);
-
-        var courses = await _db.Courses
-            .Include(c => c.Akademisyen)
-            .Include(c => c.Saatler)
-            .Include(c => c.Kayitlar)
-            .ToListAsync();
-
-        var result = courses.Select(c => new
-        {
-            c.Id,
-            c.Kod,
-            c.Ad,
-            akademisyen = c.Akademisyen?.AdSoyad ?? "Atanmadı",
-            c.Kontenjan,
-            kayitliSayisi = c.Kayitlar.Count,
-            kayitliMi = c.Kayitlar.Any(k => k.StudentId == userId),
-            saatler = c.Saatler.Select(s => new { s.Gun, s.Baslangic, s.Bitis, s.Derslik })
-        });
-
+        var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var student = User.IsInRole("Ogrenci");
+        var courses = await db.Courses.AsNoTracking()
+            .Include(x => x.Akademisyen).Include(x => x.Saatler).ThenInclude(x => x.Room)
+            .Include(x => x.Kayitlar).OrderBy(x => x.Kod).ToListAsync(cancellationToken);
+        var term = await db.TermSettings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        var now = backend.Services.CampusClock.Now.Date;
+        var open = term is not null && now >= term.SecimBaslangic.Date && now <= term.SecimBitis.Date;
         return Ok(new
         {
-            enrollmentOpen = true,
-            termInfo = "2026-2027 Güz Dönemi (Kayıt Açık)",
-            courses = result
+            enrollmentOpen = open,
+            termInfo = term is null ? "Dönem tanımlanmamış" : $"{term.Ad} · kayıt {term.SecimBaslangic:dd.MM.yyyy} – {term.SecimBitis:dd.MM.yyyy}",
+            courses = courses.Select(c => new
+            {
+                c.Id, c.Kod, c.Ad, akademisyen = c.Akademisyen?.AdSoyad ?? "Atanmadı", c.Kontenjan,
+                kayitliSayisi = c.Kayitlar.Count, kayitliMi = student && c.Kayitlar.Any(k => k.StudentId == id),
+                saatler = c.Saatler.Select(s => new { s.Gun, s.Baslangic, s.Bitis, derslik = s.Room?.Ad ?? "-" })
+            })
         });
     }
 }

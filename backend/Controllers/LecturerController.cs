@@ -1,71 +1,59 @@
 using System.Security.Claims;
+using backend.Data;
+using backend.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using backend.Data;
 
 namespace backend.Controllers;
 
-[ApiController]
-[Route("api/[controller]")]
-[Authorize(Roles = "Akademisyen")]
-public class LecturerController : ControllerBase
+[ApiController, Route("api/[controller]"), Authorize(Roles = "Akademisyen")]
+public class LecturerController(AppDbContext db) : ControllerBase
 {
-    private readonly AppDbContext _db;
-
-    public LecturerController(AppDbContext db)
-    {
-        _db = db;
-    }
-
     public record PreferenceRequest(int CourseId, string Preference);
 
     [HttpGet("courses")]
-    public async Task<IActionResult> GetCourses()
+    public async Task<IActionResult> GetCourses(CancellationToken cancellationToken)
     {
-        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var dersler = await _db.Courses
-            .Where(c => c.AkademisyenId == userId)
-            .Include(c => c.Kayitlar)
-            .ThenInclude(k => k.Student)
-            .ToListAsync();
-
-        return Ok(dersler.Select(c => new
+        var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var courses = await db.Courses.AsNoTracking().Where(x => x.AkademisyenId == id)
+            .Include(x => x.Kayitlar).ThenInclude(x => x.Student).OrderBy(x => x.Kod).ToListAsync(cancellationToken);
+        return Ok(courses.Select(x => new
         {
-            c.Id,
-            c.Kod,
-            c.Ad,
-            c.Kontenjan,
-            ogrenciler = c.Kayitlar
-                .Where(k => k.Student != null)
-                .Select(k => new { k.Student!.Id, k.Student.AdSoyad, k.Student.OgrenciNo })
+            x.Id, x.Kod, x.Ad, x.Kontenjan,
+            ogrenciler = x.Kayitlar.Where(e => e.Student != null).Select(e => new { e.Student!.Id, e.Student.AdSoyad, e.Student.OgrenciNo })
         }));
     }
 
     [HttpGet("exams")]
-    public async Task<IActionResult> GetExams()
+    public async Task<IActionResult> GetExams(CancellationToken cancellationToken)
     {
-        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var sinavlar = await _db.ExamSessions
-            .Include(e => e.Course)
-            .Where(e => e.Durum == "Yayında" && e.Course != null && e.Course.AkademisyenId == userId)
-            .ToListAsync();
-
-        return Ok(sinavlar.Select(e => new
+        var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var exams = await db.ExamSessions.AsNoTracking().Where(x => x.Durum == "Yayında" &&
+                (x.Course!.AkademisyenId == id || x.GozetmenId == id))
+            .Include(x => x.Course).Include(x => x.Gozetmen).Include(x => x.Koltuklar).ThenInclude(x => x.Room)
+            .OrderBy(x => x.Baslangic).ToListAsync(cancellationToken);
+        return Ok(exams.Select(x => new
         {
-            e.Id,
-            dersKod = e.Course!.Kod,
-            dersAd = e.Course.Ad,
-            e.Tarih,
-            e.Saat,
-            salonlar = e.Salon,
-            gozetmenMi = false
+            x.Id, dersKod = x.Course!.Kod, dersAd = x.Course.Ad,
+            tarih = backend.Services.CampusClock.FromUtc(x.Baslangic).ToString("dd.MM.yyyy"),
+            saat = $"{backend.Services.CampusClock.FromUtc(x.Baslangic):HH:mm} - {backend.Services.CampusClock.FromUtc(x.Bitis):HH:mm}",
+            salonlar = string.Join(", ", x.Koltuklar.Select(s => s.Room!.Ad).Distinct()), gozetmenMi = x.GozetmenId == id
         }));
     }
 
     [HttpPost("exam-preference")]
-    public IActionResult SavePreference([FromBody] PreferenceRequest req)
+    public async Task<IActionResult> SavePreference(PreferenceRequest request, CancellationToken cancellationToken)
     {
-        return Ok(new { message = $"Tercih alındı: {req.Preference}" });
+        if (string.IsNullOrWhiteSpace(request.Preference) || request.Preference.Trim().Length > 250)
+            return BadRequest(new { message = "Tercih 1-250 karakter olmalıdır." });
+        var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var course = await db.Courses.FirstOrDefaultAsync(x => x.Id == request.CourseId && x.AkademisyenId == id, cancellationToken);
+        if (course is null) return NotFound(new { message = "Bu ders size ait değil veya bulunamadı." });
+        var preference = await db.ExamPreferences.FirstOrDefaultAsync(x => x.CourseId == course.Id && x.LecturerId == id, cancellationToken);
+        if (preference is null) db.ExamPreferences.Add(new ExamPreference { CourseId = course.Id, LecturerId = id, TercihMetni = request.Preference.Trim() });
+        else { preference.TercihMetni = request.Preference.Trim(); preference.GuncellenmeTarihiUtc = DateTime.UtcNow; }
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new { message = "Sınav tercihiniz kaydedildi." });
     }
 }

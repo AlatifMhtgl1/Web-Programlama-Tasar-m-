@@ -1,28 +1,23 @@
+using System.Security.Claims;
+using backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace backend.Controllers;
 
-[ApiController]
-[Route("api/[controller]")]
-[Authorize]
-public class ChatbotController : ControllerBase
+[ApiController, Route("api/[controller]"), Authorize]
+public class ChatbotController(AssistantService assistant) : ControllerBase
 {
     public record AskRequest(string Soru);
 
     [HttpPost("ask")]
-    public IActionResult Ask([FromBody] AskRequest req)
+    public async Task<IActionResult> Ask(AskRequest request, CancellationToken cancellationToken)
     {
-        var q = (req.Soru ?? "").ToLowerInvariant();
-        string yanit;
-
-        if (q.Contains("sınav") || q.Contains("salon") || q.Contains("sıra"))
-            yanit = "Yayınlanmış sınav oturumlarınızı ilgili sınav takvimi ekranından tarih, saat, salon ve sıra numarasıyla görebilirsiniz.";
-        else if (q.Contains("çakış") || q.Contains("kontenjan") || q.Contains("ders"))
-            yanit = "Ders kayıtlarında saat çakışması ve derslik/ders kontenjan sınırları sistem tarafından denetlenir.";
-        else
-            yanit = "Bu bilgiye ulaşılamadı; ders programı, kontenjanlar veya yayınlanmış sınavlarla ilgili soru sorabilirsiniz.";
-
-        return Ok(new { yanit });
+        if (string.IsNullOrWhiteSpace(request.Soru) || request.Soru.Trim().Length > 1000)
+            return BadRequest(new { message = "Mesaj 1-1000 karakter arasında olmalıdır." });
+        var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? "Ogrenci";
+        var reply = await assistant.AskAsync(id, role, request.Soru.Trim(), cancellationToken);
+        return Ok(new { yanit = reply.Answer, llmUsed = reply.UsedLlm });
     }
 }
