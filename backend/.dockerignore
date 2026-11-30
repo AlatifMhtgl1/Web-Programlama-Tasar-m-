@@ -1,0 +1,9 @@
+# Exclude local databases, credentials, build artifacts, and SDK files from Render's backend Docker build context.
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/.local-jwt-key
+**/.data-protection/
+**/bin/
+**/obj/
+**/.dotnet-home/
