@@ -1,218 +1,225 @@
-import { useEffect, useState } from "react";
-import { BookOpen, CalendarClock, CheckCircle2, Eye, Users } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowDownToLine, BookOpen, CalendarClock, CheckCircle2, ClipboardList,
+  Clock3, GraduationCap, Search, Sparkles, Users,
+} from "lucide-react";
 import http from "../api/http";
 
-export default function LecturerPage() {
+export default function LecturerPage({ user }) {
   const [dersler, setDersler] = useState([]);
   const [seciliDersId, setSeciliDersId] = useState(null);
   const [sinavlar, setSinavlar] = useState([]);
+  const [tercihler, setTercihler] = useState({});
+  const [tercihSecenekleri, setTercihSecenekleri] = useState({ days: [], sessions: [] });
   const [tercihDersId, setTercihDersId] = useState("");
   const [tercihMetni, setTercihMetni] = useState("");
+  const [tercihGunleri, setTercihGunleri] = useState([]);
+  const [tercihOturumlari, setTercihOturumlari] = useState([]);
+  const [ogrenciArama, setOgrenciArama] = useState("");
   const [mesaj, setMesaj] = useState("");
+  const [hata, setHata] = useState(false);
   const [yukleniyor, setYukleniyor] = useState(true);
+  const [tercihKaydediliyor, setTercihKaydediliyor] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const yukle = async () => {
-      setYukleniyor(true);
       try {
-        const [dersRes, sinavRes] = await Promise.all([
+        const [dersRes, sinavRes, tercihRes, secenekRes] = await Promise.all([
           http.get("/lecturer/courses"),
           http.get("/lecturer/exams"),
+          http.get("/lecturer/exam-preferences"),
+          http.get("/lecturer/exam-preference-options"),
         ]);
+        if (!active) return;
         const dList = Array.isArray(dersRes.data) ? dersRes.data : [];
-        const sList = Array.isArray(sinavRes.data) ? sinavRes.data : [];
+        const savedPreferences = Array.isArray(tercihRes.data)
+          ? Object.fromEntries(tercihRes.data.map((preference) => [preference.courseId, preference]))
+          : {};
         setDersler(dList);
-        setSinavlar(sList);
-        if (dList.length > 0) {
+        setSinavlar(Array.isArray(sinavRes.data) ? sinavRes.data : []);
+        setTercihler(savedPreferences);
+        setTercihSecenekleri({
+          days: Array.isArray(secenekRes.data?.days) ? secenekRes.data.days : [],
+          sessions: Array.isArray(secenekRes.data?.sessions) ? secenekRes.data.sessions : [],
+        });
+        if (dList.length) {
           setSeciliDersId(dList[0].id);
           setTercihDersId(String(dList[0].id));
+          setTercihMetni(savedPreferences[dList[0].id]?.preference || "");
+          setTercihGunleri(savedPreferences[dList[0].id]?.preferredDays || []);
+          setTercihOturumlari(savedPreferences[dList[0].id]?.preferredSessions || []);
         }
       } catch {
-        setDersler([]); setSinavlar([]); setMesaj("Akademisyen verileri alınamadı. Bağlantıyı kontrol edin.");
+        if (active) { setDersler([]); setSinavlar([]); setMesaj("Akademisyen verileri alınamadı. Sunucu bağlantısını kontrol edin."); setHata(true); }
       } finally {
-        setYukleniyor(false);
+        if (active) setYukleniyor(false);
       }
     };
     yukle();
+    return () => { active = false; };
   }, []);
 
-  const seciliDers = dersler.find((d) => d.id === seciliDersId) || dersler[0];
+  const seciliDers = dersler.find((ders) => ders.id === seciliDersId) || dersler[0];
+  const toplamOgrenci = dersler.reduce((sum, ders) => sum + (ders.ogrenciler || []).length, 0);
+  const filteredRoster = useMemo(() => (seciliDers?.ogrenciler || []).filter((ogrenci) =>
+    `${ogrenci.adSoyad} ${ogrenci.ogrenciNo || ""}`.toLocaleLowerCase("tr-TR").includes(ogrenciArama.toLocaleLowerCase("tr-TR"))), [seciliDers, ogrenciArama]);
 
-  const handleTercihGonder = async (e) => {
-    e.preventDefault();
-    setMesaj("");
-    if (!tercihDersId || !tercihMetni.trim()) {
-      setMesaj("Lütfen bir ders seçin ve tercih ettiğiniz gün/saat bilgisini yazın.");
-      return;
+  const handleTercihGonder = async (event) => {
+    event.preventDefault();
+    setMesaj(""); setHata(false);
+    if (!tercihDersId || (!tercihMetni.trim() && !tercihGunleri.length && !tercihOturumlari.length)) {
+      setMesaj("Bir ders seçin ve en az bir gün, oturum veya ek not belirtin."); setHata(true); return;
     }
-
+    setTercihKaydediliyor(true);
     try {
-      await http.post("/lecturer/exam-preference", { courseId: Number(tercihDersId), preference: tercihMetni.trim() });
-      setMesaj("Sınav tercihiniz kaydedildi."); setTercihMetni("");
-    } catch (err) {
-      setMesaj(err.response?.data?.message || "Tercih kaydedilemedi.");
-    }
-    return;
+      await http.post("/lecturer/exam-preference", {
+        courseId: Number(tercihDersId),
+        preference: tercihMetni.trim(),
+        preferredDays: tercihGunleri,
+        preferredSessions: tercihOturumlari,
+      });
+      setTercihler((current) => ({
+        ...current,
+        [tercihDersId]: {
+          courseId: Number(tercihDersId),
+          preference: tercihMetni.trim(),
+          preferredDays: tercihGunleri,
+          preferredSessions: tercihOturumlari,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      setMesaj("Sınav tercihiniz kaydedildi.");
+    } catch (error) {
+      setMesaj(error.response?.data?.message || "Tercih kaydedilemedi."); setHata(true);
+    } finally { setTercihKaydediliyor(false); }
   };
 
+  const togglePreferenceOption = (setter, value) => {
+    setter((current) => current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value]);
+  };
+
+  const rosterIndir = () => {
+    if (!seciliDers) return;
+    const rows = [["Öğrenci No", "Ad Soyad"], ...(seciliDers.ogrenciler || []).map((ogrenci) => [ogrenci.ogrenciNo || "", ogrenci.adSoyad])];
+    const csv = `\uFEFF${rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n")}`;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = `${seciliDers.kod}-ogrenci-listesi.csv`; link.click(); URL.revokeObjectURL(link.href);
+  };
+
+  const firstName = user?.adSoyad?.trim().split(/\s+/)[0] || "Akademisyen";
+
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-800">Akademisyen Paneli</h1>
-        <p className="text-sm text-slate-500">
-          Kendi derslerinizi, öğrenci listelerinizi, sınav tercihlerinizi ve yayınlanan sınavları görüntüleyin.
-        </p>
-      </div>
-
-      {mesaj && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{mesaj}</span>
+    <main className="dashboard-page lecturer-dashboard">
+      <header className="dashboard-hero lecturer-hero">
+        <div className="dashboard-hero-copy">
+          <div className="dashboard-eyebrow"><Sparkles size={13} /> AKADEMİK ÇALIŞMA ALANI</div>
+          <h1>Hoş geldiniz, {firstName}.<br />Dersleriniz kontrolünüzde.</h1>
+          <p>Sınıf listenizi yönetin, sınav tercihlerinizi iletin ve akademik takviminizi tek merkezden izleyin.</p>
         </div>
-      )}
+        <aside className="dashboard-hero-side">
+          <small>AKADEMİK DÖNEM</small>
+          <strong>{dersler.length} aktif ders</strong>
+          <span>{sinavlar.length ? `${sinavlar.length} yayınlanmış sınav göreviniz bulunuyor.` : "Dersleriniz ve sınav süreçleriniz burada görünür."}</span>
+          <div style={{ marginTop: 13 }}><span className="dashboard-status">Paneliniz güncel</span></div>
+        </aside>
+      </header>
 
-      {yukleniyor ? (
-        <p className="text-sm text-slate-500">Veriler yükleniyor...</p>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Derslerim ve Öğrenci Listesi (FR-7.1) */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-4">
-            <div className="flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-sky-600" />
-              <h2 className="text-lg font-bold text-slate-800">Derslerim ve Kayıtlı Öğrenciler</h2>
+      <section className="dashboard-kpi-grid" aria-label="Akademik özet">
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><BookOpen size={19} /></div><div><span>Derslerim</span><strong>{dersler.length}</strong><small>bu dönem sorumlusu olduğunuz</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><Users size={19} /></div><div><span>Kayıtlı öğrenci</span><strong>{toplamOgrenci}</strong><small>tüm derslerinizde</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><CalendarClock size={19} /></div><div><span>Sınav görevi</span><strong>{sinavlar.length}</strong><small>yayındaki sınav planında</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><GraduationCap size={19} /></div><div><span>Seçili ders</span><strong>{seciliDers?.kod || "—"}</strong><small>{seciliDers?.ad || "Listeden ders seçin"}</small></div></article>
+      </section>
+
+      {mesaj && <div className={`dashboard-feedback ${hata ? "error" : ""}`}>{hata ? <Clock3 size={15} style={{ verticalAlign: "-3px", marginRight: 7 }} /> : <CheckCircle2 size={15} style={{ verticalAlign: "-3px", marginRight: 7 }} />}{mesaj}</div>}
+
+      {yukleniyor ? <section className="dashboard-panel"><div className="empty-state"><BookOpen size={24} /><strong>Akademik panel hazırlanıyor</strong><span>Ders ve sınav verileri yükleniyor.</span></div></section> : (
+        <div className="dashboard-main-grid">
+          <section className="dashboard-panel">
+            <div className="dashboard-panel-header">
+              <div><h2>Derslerim ve öğrenci listeleri</h2><p>Dersi seçerek sınıf listesini ve kontenjan durumunu inceleyin</p></div>
+              <span className="course-state">{dersler.length} ders</span>
             </div>
-
-            <div className="flex flex-wrap gap-2">
-              {dersler.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => setSeciliDersId(d.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-                    seciliDers?.id === d.id
-                      ? "bg-sky-600 text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  {d.kod} - {d.ad}
-                </button>
-              ))}
-            </div>
-
-            {seciliDers && (
-              <div className="border border-slate-200 rounded-lg p-3">
-                <div className="flex items-center justify-between text-sm mb-2">
-                  <span className="font-semibold text-slate-800">{seciliDers.ad}</span>
-                  <span className="text-xs text-slate-500 flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5" />
-                    {(seciliDers.ogrenciler || []).length} / {seciliDers.kontenjan} Öğrenci
-                  </span>
+            <div className="dashboard-panel-body">
+              {dersler.length === 0 ? <div className="empty-state"><BookOpen size={24} /><strong>Henüz atanmış ders yok</strong><span>Ders atandığında sınıf listeniz burada görünecek.</span></div> : <>
+                <div className="lecturer-course-list">
+                  {dersler.map((ders) => <button key={ders.id} type="button" onClick={() => { setSeciliDersId(ders.id); setOgrenciArama(""); }} className={`lecturer-course-option ${seciliDers?.id === ders.id ? "active" : ""}`}>
+                    <span><b>{ders.kod} · {ders.ad}</b><small>Öğrenci listesi ve ders bilgileri</small></span><strong>{(ders.ogrenciler || []).length}/{ders.kontenjan}</strong>
+                  </button>)}
                 </div>
-                <ul className="divide-y divide-slate-100 text-sm">
-                  {(seciliDers.ogrenciler || []).map((ogr) => (
-                    <li key={ogr.id} className="py-2 flex justify-between text-slate-700">
-                      <span>{ogr.adSoyad}</span>
-                      <span className="text-xs text-slate-500">{ogr.ogrenciNo || "-"}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          {/* Sınav Tercihi Bildirme (FR-5.9, FR-7.3) */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-4">
-            <div className="flex items-center gap-2">
-              <CalendarClock className="w-5 h-5 text-sky-600" />
-              <h2 className="text-lg font-bold text-slate-800">Sınav Gün / Saat Tercihi</h2>
+                {seciliDers && <div style={{ marginTop: 18 }}>
+                  <div className="dashboard-panel-header" style={{ padding: "0 0 13px", border: 0 }}>
+                    <div><h2>{seciliDers.kod} sınıf listesi</h2><p>{(seciliDers.ogrenciler || []).length} / {seciliDers.kontenjan} öğrenci</p></div>
+                    <button className="course-filter" type="button" onClick={rosterIndir}><ArrowDownToLine size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />CSV indir</button>
+                  </div>
+                  <label className="course-search" style={{ display: "block", marginBottom: 12 }}><Search size={16} /><input value={ogrenciArama} onChange={(event) => setOgrenciArama(event.target.value)} placeholder="Öğrenci adı veya numarası ara" aria-label="Öğrenci listesinde ara" /></label>
+                  {filteredRoster.length ? <div className="lecturer-roster">{filteredRoster.map((ogrenci) => <div className="lecturer-roster-row" key={ogrenci.id}><b>{ogrenci.adSoyad}</b><span>{ogrenci.ogrenciNo || "Öğrenci numarası yok"}</span></div>)}</div> : <div className="empty-state"><Users size={22} /><strong>{ogrenciArama ? "Eşleşen öğrenci yok" : "Bu derste henüz kayıt yok"}</strong><span>Listeye yeni kayıt geldikçe burada görünür.</span></div>}
+                </div>}
+              </>}
             </div>
+          </section>
 
-            <form onSubmit={handleTercihGonder} className="space-y-3 text-sm">
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">Ders Seçin</label>
-                <select
-                  value={tercihDersId}
-                  onChange={(e) => setTercihDersId(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
-                >
-                  {dersler.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.kod} - {d.ad}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Tercih Edilen Gün ve Saat Aralığı
-                </label>
-                <input
-                  type="text"
-                  value={tercihMetni}
-                  onChange={(e) => setTercihMetni(e.target.value)}
-                  placeholder="Örn: Çarşamba 09:00-11:00 arası uygun"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer"
-              >
-                Tercihi Kaydet
-              </button>
-            </form>
-          </div>
+          <section className="dashboard-panel">
+            <div className="dashboard-panel-header"><div><h2>Sınav tercihi</h2><p>Planlama ekibine uygun zaman aralığınızı iletin</p></div><CalendarClock size={19} color="#655bb1" /></div>
+            <div className="dashboard-panel-body">
+              <form onSubmit={handleTercihGonder} className="lecturer-preference-form">
+                <label>Ders seçin<select value={tercihDersId} onChange={(event) => {
+                  const saved = tercihler[event.target.value];
+                  setTercihDersId(event.target.value);
+                  setTercihMetni(saved?.preference || "");
+                  setTercihGunleri(saved?.preferredDays || []);
+                  setTercihOturumlari(saved?.preferredSessions || []);
+                }} disabled={!dersler.length}>{dersler.map((ders) => <option key={ders.id} value={ders.id}>{ders.kod} · {ders.ad}{tercihler[ders.id] ? " · tercih kayıtlı" : ""}</option>)}</select></label>
+                <fieldset className="lecturer-preference-options">
+                  <legend>Öncelik vermek istediğiniz günler</legend>
+                  <div className="preference-chips">
+                    {tercihSecenekleri.days.map((day) => <button
+                      key={day.code}
+                      type="button"
+                      className={`preference-chip ${tercihGunleri.includes(day.code) ? "active" : ""}`}
+                      aria-pressed={tercihGunleri.includes(day.code)}
+                      onClick={() => togglePreferenceOption(setTercihGunleri, day.code)}
+                    >{day.label}</button>)}
+                  </div>
+                  <small>Gün seçmezseniz tüm günler eşit değerlendirilir.</small>
+                </fieldset>
+                <fieldset className="lecturer-preference-options">
+                  <legend>Öncelik vermek istediğiniz oturumlar</legend>
+                  <div className="preference-chips">
+                    {tercihSecenekleri.sessions.map((session) => <button
+                      key={session.start}
+                      type="button"
+                      className={`preference-chip ${tercihOturumlari.includes(session.start) ? "active" : ""}`}
+                      aria-pressed={tercihOturumlari.includes(session.start)}
+                      onClick={() => togglePreferenceOption(setTercihOturumlari, session.start)}
+                    >{session.label}</button>)}
+                  </div>
+                  {tercihSecenekleri.sessions.length === 0 && <small>Dönem için sınav oturumu tanımlanmamış.</small>}
+                  <small>Seçimler planlamada öncelik sağlar; salon veya öğrenci çakışması varsa başka uygun oturum seçilebilir.</small>
+                </fieldset>
+                <label>Planlama ekibine ek not (isteğe bağlı)<textarea maxLength={250} value={tercihMetni} onChange={(event) => setTercihMetni(event.target.value)} placeholder="Örn. Gün içinde ders verdiğim saatleri de dikkate alın." /></label>
+                <small className="lecturer-preference-status">
+                  {tercihler[tercihDersId]
+                    ? `Kayıtlı tercihiniz · Son güncelleme ${new Date(tercihler[tercihDersId].updatedAt).toLocaleString("tr-TR")}`
+                    : "Bu ders için henüz kaydedilmiş bir tercihiniz yok."}
+                </small>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}><small style={{ color: "#8b97a8" }}>{tercihMetni.length}/250 karakter</small><button className="dashboard-primary-button" disabled={!dersler.length || tercihKaydediliyor} type="submit"><CheckCircle2 size={15} />{tercihKaydediliyor ? "Kaydediliyor…" : "Tercihi kaydet"}</button></div>
+              </form>
+            </div>
+          </section>
         </div>
       )}
 
-      {/* Yayınlanan Sınavlar ve Gözetmenlik (FR-7.2, FR-7.4) */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-        <div className="flex items-center gap-2 mb-3">
-          <Eye className="w-5 h-5 text-sky-600" />
-          <h2 className="text-lg font-bold text-slate-800">Yayınlanan Sınavlar ve Gözetmenliklerim</h2>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <th className="py-2.5 px-3">Ders</th>
-                <th className="py-2.5 px-3">Tarih</th>
-                <th className="py-2.5 px-3">Saat</th>
-                <th className="py-2.5 px-3">Salonlar</th>
-                <th className="py-2.5 px-3">Görev</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sinavlar.map((s) => (
-                <tr key={s.id} className="border-b border-slate-100">
-                  <td className="py-2.5 px-3 font-medium text-slate-800">
-                    {s.dersKod} - {s.dersAd}
-                  </td>
-                  <td className="py-2.5 px-3 text-slate-700">{s.tarih}</td>
-                  <td className="py-2.5 px-3 text-slate-700">{s.saat}</td>
-                  <td className="py-2.5 px-3 text-slate-700">{s.salonlar}</td>
-                  <td className="py-2.5 px-3">
-                    {s.gozetmenMi ? (
-                      <span className="px-2 py-1 rounded text-xs bg-amber-100 text-amber-900 font-medium">
-                        Gözetmen
-                      </span>
-                    ) : (
-                      <span className="px-2 py-1 rounded text-xs bg-slate-100 text-slate-700">
-                        Ders Sorumlusu
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+      <section className="dashboard-panel">
+        <div className="dashboard-panel-header"><div><h2>Yayınlanan sınavlar ve görevler</h2><p>Sınav oturumu, salon ve görev türünü takip edin</p></div><span className="course-state">{sinavlar.length} oturum</span></div>
+        {sinavlar.length === 0 ? <div className="empty-state"><ClipboardList size={24} /><strong>Yayınlanmış sınav bulunmuyor</strong><span>Plan yayınlandığında sorumlu olduğunuz ve gözetmenlik sınavları burada listelenir.</span></div> : <div className="exam-card-grid" style={{ padding: 18 }}>
+          {sinavlar.map((sinav) => <article className="exam-card" key={sinav.id}><div className="exam-date-tile"><b>{sinav.tarih?.split(".")[0] || "—"}</b><span>{sinav.tarih?.split(".")[1] || "Tarih"}</span></div><div><h3>{sinav.dersKod} · {sinav.dersAd}</h3><p><Clock3 size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />{sinav.tarih} · {sinav.saat}<br />{sinav.salonlar || "Salon bilgisi bekleniyor"}</p><span className="exam-seat-badge">{sinav.gozetmenMi ? "Gözetmen" : "Ders sorumlusu"}</span></div></article>)}
+        </div>}
+      </section>
+    </main>
   );
 }
-
-

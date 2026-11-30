@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
+import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import StudentPage from "./pages/StudentPage";
 import StudentExamsPage from "./pages/StudentExamsPage";
@@ -8,11 +9,18 @@ import LecturerPage from "./pages/LecturerPage";
 import AssistantPage from "./pages/AssistantPage";
 import AdminPage from "./pages/AdminPage";
 import http from "./api/http";
+import "./dashboard.css";
 
 function Protected({ user, roles, children }) {
   if (!user) return <Navigate to="/login" replace />;
   if (roles && !roles.includes(user.rol)) return <main className="mx-auto mt-12 max-w-2xl rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-800">Bu sayfaya erişim yetkiniz bulunmamaktadır (403).</main>;
   return children;
+}
+
+function dashboardPath(user) {
+  if (user?.rol === "Admin") return "/admin";
+  if (user?.rol === "Akademisyen") return "/lecturer";
+  return "/student";
 }
 
 export default function App() {
@@ -36,13 +44,14 @@ export default function App() {
     <BrowserRouter>
       <Navbar user={user} onLogout={logout} />
       <Routes>
+        <Route path="/" element={user ? <Navigate to={dashboardPath(user)} replace /> : <LandingPage />} />
         <Route path="/login" element={user ? <Navigate to={user.rol === "Admin" ? "/admin" : user.rol === "Akademisyen" ? "/lecturer" : "/student"} replace /> : <LoginPage onLogin={setUser} />} />
-        <Route path="/student" element={<Protected user={user} roles={["Ogrenci"]}><StudentPage /></Protected>} />
-        <Route path="/student/exams" element={<Protected user={user} roles={["Ogrenci"]}><StudentExamsPage /></Protected>} />
-        <Route path="/lecturer" element={<Protected user={user} roles={["Akademisyen"]}><LecturerPage /></Protected>} />
-        <Route path="/admin" element={<Protected user={user} roles={["Admin"]}><AdminPage /></Protected>} />
-        <Route path="/assistant" element={<Protected user={user} roles={["Ogrenci", "Akademisyen", "Admin"]}><AssistantPage /></Protected>} />
-        <Route path="*" element={<Navigate to={user ? (user.rol === "Admin" ? "/admin" : user.rol === "Akademisyen" ? "/lecturer" : "/student") : "/login"} replace />} />
+        <Route path="/student" element={<Protected user={user} roles={["Ogrenci"]}><StudentPage user={user} /></Protected>} />
+        <Route path="/student/exams" element={<Protected user={user} roles={["Ogrenci"]}><StudentExamsPage user={user} /></Protected>} />
+        <Route path="/lecturer" element={<Protected user={user} roles={["Akademisyen"]}><LecturerPage user={user} /></Protected>} />
+        <Route path="/admin" element={<Protected user={user} roles={["Admin"]}><AdminPage user={user} /></Protected>} />
+        <Route path="/assistant" element={<Protected user={user} roles={["Ogrenci", "Akademisyen", "Admin"]}><AssistantPage user={user} /></Protected>} />
+        <Route path="*" element={<Navigate to={user ? dashboardPath(user) : "/"} replace />} />
       </Routes>
     </BrowserRouter>
   );

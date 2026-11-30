@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { AlertCircle, ArrowRight, BookOpenCheck, Eye, EyeOff, Sparkles } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { AlertCircle, ArrowLeft, ArrowRight, BookOpenCheck, Eye, EyeOff, Sparkles } from "lucide-react";
 import http from "../api/http";
 
 export default function LoginPage({ onLogin }) {
@@ -32,16 +32,20 @@ export default function LoginPage({ onLogin }) {
 
   const demoLogin = async (role) => {
     const accounts = {
-      Ogrenci: ["ogrenci@kostu.edu.tr", "Ogrenci123!"],
-      Akademisyen: ["hoca@kostu.edu.tr", "Hoca1234!"],
-      Admin: ["admin@kostu.edu.tr", "Admin123!"],
+      Ogrenci: ["ogrenci@kampusakisi.test", "Ogrenci2026!Demo"],
+      Akademisyen: ["akademisyen@kampusakisi.test", "Akademisyen2026!Demo"],
+      Admin: ["admin@kampusakisi.test", "AkisAdmin2026!Demo"],
     };
     setBusy(true); setError(""); setInfo("");
     try {
       const { data } = await http.post("/auth/login", { email: accounts[role][0], password: accounts[role][1] });
       localStorage.setItem("token", data.token); localStorage.setItem("user", JSON.stringify(data.user));
       onLogin(data.user); goToRole(data.user.rol);
-    } catch { setError("Demo hesapları geliştirme veritabanında bulunamadı. API'yi yeniden başlatın."); }
+    } catch (err) {
+      setError(err.response?.data?.message || (err.response
+        ? "Demo girişi başarısız oldu. Geliştirme veritabanında test hesaplarının oluşturulduğunu kontrol edin."
+        : "Sunucuya bağlanılamadı. PostgreSQL ve API'nin çalıştığını kontrol edin."));
+    }
     finally { setBusy(false); }
   };
 
@@ -63,6 +67,7 @@ export default function LoginPage({ onLogin }) {
       </section>
       <section className="login-side">
         <div className="login-card">
+          <Link className="login-home-link" to="/"><ArrowLeft size={15} /> Ana sayfaya dön</Link>
           <div className="mobile-brand brand-mark"><BookOpenCheck size={21} /><span>Kampüs<span className="brand-light">Akış</span></span></div>
           <div className="login-heading">
             <div className="welcome-pill">Hoş geldiniz</div>
@@ -78,7 +83,7 @@ export default function LoginPage({ onLogin }) {
           <form className="login-form" onSubmit={(e) => { e.preventDefault(); signIn(); }}>
             {mode === "register" && <label>Ad soyad<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required placeholder="Adınız ve soyadınız" /></label>}
             <label>E-posta adresi<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required placeholder="ornek@universite.edu.tr" /></label>
-            <label>Şifre<span className="password-wrap"><input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={10} required placeholder="En az 10 karakter" /><button type="button" aria-label="Şifreyi göster" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
+            <label>Şifre<span className="password-wrap"><input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} maxLength={128} required placeholder="En az 8 karakter; harf ve rakam" /><button type="button" aria-label="Şifreyi göster" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
             <button className="submit-button" disabled={busy}>{busy ? "Bağlanıyor..." : mode === "login" ? <>Giriş yap <ArrowRight size={18} /></> : <>Hesabımı oluştur <ArrowRight size={18} /></>}</button>
           </form>
           {import.meta.env.DEV && <div className="demo-area"><p>Geliştirme örnek hesapları</p><div>{["Ogrenci", "Akademisyen", "Admin"].map((role) => <button key={role} disabled={busy} onClick={() => demoLogin(role)}>{role === "Ogrenci" ? "Öğrenci" : role === "Akademisyen" ? "Akademisyen" : "Yönetici"} ile dene</button>)}</div></div>}
