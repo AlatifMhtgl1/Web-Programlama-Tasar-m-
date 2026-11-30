@@ -1,70 +1,146 @@
+using System.Security.Cryptography;
 using System.Text;
 using backend.Data;
+using backend.Models;
+using backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
+var databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+var connectionString = databaseUrl is null
+    ? builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=akademik.db"
+    : RenderConnectionString(databaseUrl);
 
+builder.Services.AddDbContext<AppDbContext>(options =>
+{
+    if (databaseUrl is not null || connectionString.StartsWith("Host=", StringComparison.OrdinalIgnoreCase))
+        options.UseNpgsql(connectionString);
+    else
+        options.UseSqlite(connectionString);
+});
+builder.Services.AddScoped<EnrollmentService>();
+builder.Services.AddScoped<ExamPlanningService>();
+builder.Services.AddScoped<AssistantService>();
+builder.Services.AddScoped<PasswordHasher<User>>();
+builder.Services.AddHttpClient("openai", client => client.Timeout = TimeSpan.FromSeconds(12));
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+builder.Services.AddHealthChecks();
+var keyRingPath = Path.Combine(builder.Environment.ContentRootPath, ".data-protection");
+Directory.CreateDirectory(keyRingPath);
+builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keyRingPath));
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
-
-builder.Services.AddCors(options =>
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) && builder.Environment.IsDevelopment())
 {
-    options.AddPolicy("FrontendCors", policy =>
-    {
-        policy.WithOrigins("http://localhost:5173")
-              .AllowAnyHeader()
-              .AllowAnyMethod();
-    });
-});
+    var localSecrets = Path.Combine(builder.Environment.ContentRootPath, ".local-jwt-key");
+    if (!File.Exists(localSecrets)) File.WriteAllText(localSecrets, Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
+    jwtKey = File.ReadAllText(localSecrets).Trim();
+}
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+    throw new InvalidOperationException("JWT için en az 32 baytlık Jwt__Key ortam değişkeni gereklidir.");
+builder.Configuration["Jwt:Key"] = jwtKey;
 
-var jwtKey = builder.Configuration["Jwt:Key"]
-    ?? throw new InvalidOperationException("JWT signing key is not configured.");
-var jwtIssuer = builder.Configuration["Jwt:Issuer"]
-    ?? throw new InvalidOperationException("JWT issuer is not configured.");
-var jwtAudience = builder.Configuration["Jwt:Audience"]
-    ?? throw new InvalidOperationException("JWT audience is not configured.");
-
+var issuer = builder.Configuration["Jwt:Issuer"] ?? "AkilliDersSinavAPI";
+var audience = builder.Configuration["Jwt:Audience"] ?? "AkilliDersSinavFrontend";
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
         {
-            ValidateIssuer = true,
-            ValidIssuer = jwtIssuer,
-            ValidateAudience = true,
-            ValidAudience = jwtAudience,
-            ValidateLifetime = true,
+            ValidateIssuer = true, ValidIssuer = issuer,
+            ValidateAudience = true, ValidAudience = audience,
+            ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var idText = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                if (!int.TryParse(idText, out var id)) { context.Fail("Geçersiz kullanıcı."); return; }
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, context.HttpContext.RequestAborted);
+                var role = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+                if (user is null || !user.Aktif || user.Rol != role) context.Fail("Kullanıcı etkin değil veya rolü değişti.");
+            }
+        };
     });
-
 builder.Services.AddAuthorization();
 
-var app = builder.Build();
+var allowedOrigins = (builder.Configuration["AllowedOrigins"] ?? "http://localhost:5173,http://127.0.0.1:5173")
+    .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+builder.Services.AddCors(options => options.AddPolicy("FrontendCors", policy =>
+    policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 
-using (var scope = app.Services.CreateScope())
+var app = builder.Build();
+await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    AppDbContext.SeedData(db);
+    await db.Database.EnsureCreatedAsync();
+    if (app.Environment.IsDevelopment() && (Environment.GetEnvironmentVariable("SEED_DEMO_DATA") == "true" || builder.Configuration.GetValue<bool>("DemoSeed")))
+        await AppDbContext.SeedDemoDataAsync(db);
+    await BootstrapAdminIfConfiguredAsync(db, scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>(), builder.Configuration);
 }
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
-
-app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
 app.UseCors("FrontendCors");
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapHealthChecks("/health");
 app.MapControllers();
-
 app.Run();
+
+static string RenderConnectionString(string url)
+{
+    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) throw new InvalidOperationException("DATABASE_URL geçersiz.");
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var builder = new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.Port > 0 ? uri.Port : 5432,
+        Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
+        Username = Uri.UnescapeDataString(userInfo[0]),
+        Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "",
+        SslMode = SslMode.Require,
+        Timeout = 15,
+        CommandTimeout = 30
+    };
+    return builder.ConnectionString;
+}
+
+
+static async Task BootstrapAdminIfConfiguredAsync(AppDbContext db, PasswordHasher<User> hasher, IConfiguration configuration)
+{
+    var email = configuration["BootstrapAdmin:Email"]?.Trim().ToLowerInvariant();
+    var password = configuration["BootstrapAdmin:Password"];
+    if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(password)) return;
+    if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password) ||
+        !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email) || password.Length < 16)
+        throw new InvalidOperationException("İlk yönetici hesabı için geçerli BootstrapAdmin__Email ve en az 16 karakterli BootstrapAdmin__Password gereklidir.");
+
+    var existing = await db.Users.FirstOrDefaultAsync(user => user.Email == email);
+    if (existing is not null)
+    {
+        if (existing.Rol != "Admin") throw new InvalidOperationException("İlk yönetici e-postası zaten yönetici olmayan bir kullanıcıya ait.");
+        return;
+    }
+
+    var admin = new User
+    {
+        AdSoyad = configuration["BootstrapAdmin:Name"]?.Trim() is { Length: > 0 } name ? name : "Proje Yöneticisi",
+        Email = email,
+        Rol = "Admin"
+    };
+    admin.PasswordHash = hasher.HashPassword(admin, password);
+    db.Users.Add(admin);
+    await db.SaveChangesAsync();
+}
+public partial class Program;
