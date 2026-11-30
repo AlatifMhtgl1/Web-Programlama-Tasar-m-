@@ -1,31 +1,52 @@
 # KampüsAkış · Akıllı Ders Seçimi ve Sınav Yerleştirme
 
-React arayüzü ve ASP.NET Core API kullanan; PostgreSQL'e taşınabilir, rol tabanlı bir akademik dönem uygulamasıdır. Kod küçük servis ve controller sınıflarına ayrılmıştır.
+React arayüzü, ASP.NET Core API ve PostgreSQL kullanan rol tabanlı bir akademik dönem uygulamasıdır. Aktif veritabanı PostgreSQL'dir; SQLite kullanılmaz.
+
+## Öğrenci dönem planlayıcı
+
+Öğrenciler ders kataloğundaki uygun dersleri taslak programa ekleyip haftalık ders yükünü, boş günlerini ve saat çakışmalarını kayıt olmadan önce inceleyebilir. Taslak, tarayıcıda hesap bazında saklanır ve sunucuya kayıt göndermez; kesin ders kaydı sırasında kontenjan ve program kuralları API tarafından yeniden doğrulanır.
+
+## Akademisyen sınav tercihleri
+
+Akademisyenler dersleri için öncelikli gün ve sınav oturumlarını seçebilir, planlama ekibine kısa bir not bırakabilir. Otomatik sınav planı bu seçimleri yumuşak öncelik olarak kullanır: öğrenci ve salon çakışmalarını önceliklerden üstün tutar, gerekirse ilk uygun alternatif oturuma geçer. Yönetici plan ekranı seçilen tercih ile üretilen oturumun eşleşip eşleşmediğini gösterir.
 
 ## Hızlı yerel çalışma
 
-Gerekenler: .NET 10 SDK, Node.js (Vite'ın desteklediği güncel LTS) ve npm.
+Gerekenler: .NET 10 SDK, Node.js (Vite'ın desteklediği güncel LTS) ve npm. Veritabanı için Neon PostgreSQL veya başka bir PostgreSQL sunucusu gerekir.
 
-1. API'yi backend klasöründe dotnet run --launch-profile http ile başlatın. Geliştirme veritabanı backend/akademik-v2.db olur; eski akademik.db dosyasına dokunulmaz.
-2. Başlangıç verileri yalnızca geliştirme profilinde oluşturulur. Deneme hesapları: admin@kostu.edu.tr / Admin123!, hoca@kostu.edu.tr / Hoca1234!, ogrenci@kostu.edu.tr / Ogrenci123!.
-3. Başka terminalde frontend klasöründe npm install ve npm run dev çalıştırın; http://localhost:5173 adresini açın.
-4. API belgeleri http://localhost:5146/swagger, sağlık kontrolü http://localhost:5146/health adresindedir.
+1. Neon'dan PostgreSQL bağlantı adresini alın. Bu proje için boş bir geliştirme veritabanı kullanın.
+2. Bağlantı adresini repoya girmeden yerel .NET User Secrets'a kaydedin: `./tools/dotnet/dotnet.exe user-secrets set "DATABASE_URL" "postgresql://..." --project backend/backend.csproj`.
+3. API'yi `./tools/dotnet/dotnet.exe run --project backend/backend.csproj --launch-profile http` ile başlatın. İlk açılışta boş PostgreSQL veritabanında şema oluşturulur ve geliştirme örnek verileri eklenir.
+4. Başka terminalde frontend klasöründe `npm install` ve `npm run dev` çalıştırın; `http://localhost:5173` adresini açın.
+5. API belgeleri `http://localhost:5146/swagger`, API sağlık kontrolü `http://localhost:5146/health`, PostgreSQL bağlantı kontrolü `http://localhost:5146/health/database` adresindedir.
 
 Geliştirme hesapları ve örnek veriler yayın ortamında otomatik oluşturulmaz.
 
-## PostgreSQL ile yerel çalışma
+### Yerel deneme hesapları
 
-1. .env.example dosyasını .env olarak kopyalayıp güçlü yerel parolalar ve en az 32 baytlık JWT_KEY girin. .env Git'e eklenmez.
-2. Docker Desktop'ı başlatıp docker compose up --build çalıştırın.
-3. API http://localhost:5146 adresindedir. Arayüzü ayrı terminalde frontend klasöründe npm run dev ile açın. İlk kurulumda örnek veriler PostgreSQL'e eklenir.
+Docker Compose veya `SEED_DEMO_DATA=true` ile boş bir geliştirme veritabanı ilk kez açıldığında aşağıdaki hesaplar ve örnek ders verileri eklenir. Şifreler giriş ekranında gösterilmez; bu hesapları yalnızca yerel geliştirmede kullanın.
 
-Compose Postgres verisini postgres_data adlı kalıcı Docker volume'ünde saklar. Hacmi silmek veritabanını siler.
+| Rol | E-posta | Şifre |
+|---|---|---|
+| Yönetici | `admin@kampusakisi.test` | `AkisAdmin2026!Demo` |
+| Akademisyen | `akademisyen@kampusakisi.test` | `Akademisyen2026!Demo` |
+| Öğrenci | `ogrenci@kampusakisi.test` | `Ogrenci2026!Demo` |
+
+Seed yalnızca veritabanında henüz kullanıcı yoksa çalışır. Eski SQLite dosyaları bu PostgreSQL veritabanına otomatik aktarılmaz.
+
+## Yerel PostgreSQL container seçeneği
+
+Docker Desktop açıksa VS Code'da `Ctrl+Shift+P` → `Tasks: Run Task` → `Tam projeyi başlat` seçin. Bu görev PostgreSQL'i başlatır, API imajını oluşturur ve frontend geliştirme sunucusunu açar. Yerel `.env` dosyasındaki PostgreSQL ve JWT sırları Git'e eklenmez. Veritabanı `postgres_data` adlı kalıcı volume'de saklanır.
+
+Kayıtları pgAdmin'de görmek için yeni bir sunucu bağlantısı açın: host `127.0.0.1`, port `5432`, maintenance database `kampusakisi`, kullanıcı `kampusakisi`; şifre kök klasördeki Git'e eklenmeyen `.env` dosyasındaki `POSTGRES_PASSWORD` değeridir. Seed hesabı ve örnek dersler boş veritabanına ilk açılışta eklenir.
+
+Neon bağlantı adresini yerel User Secrets'ta tutun. Groq anahtarı yalnızca asistan aşamasında sunucu ortamına eklenir; gizli değerleri Git'e koymayın.
 
 ## CSV / Excel aktarımı
 
 Yönetici paneli en fazla 5 MB CSV veya XLSX dosyası kabul eder. İlk satır başlıktır:
 
-- Öğrenciler: Email,AdSoyad,OgrenciNo,Sifre (yeni hesap için en az 10 karakterli ilk şifre gerekir).
+- Öğrenciler: Email,AdSoyad,OgrenciNo,Sifre (yeni hesap için en az 8 karakter, harf ve rakam içeren şifre gerekir).
 - Dersler: Kod,Ad,Kontenjan,AkademisyenEmail,Gun,Baslangic,Bitis,Derslik.
 - Ders kayıtları: Email,DersKodu; kayıt dönemi, çakışma ve kontenjan kuralları yine uygulanır.
 
@@ -33,14 +54,21 @@ Aynı e-posta, ders kodu veya öğrenci-ders kaydı ikinci kez eklenmez. Satır 
 
 ## LLM asistanı
 
-OpenAI Responses API için yayın ortamında OPENAI_API_KEY tanımlayın. Anahtar yoksa veya servis zaman aşımına uğrarsa sınırlı SSS yanıtı çalışır. Sunucu, asistan bağlamına yalnızca oturumdaki rolün erişebileceği ders/sınav verisini koyar; kullanıcı mesajı talimat değil veri olarak işlenir. Konuşma kayıtları parola veya anahtar içermez.
+Asistan, Groq Responses API ve `openai/gpt-oss-20b` modelini kullanır. API anahtarı `GROQ_API_KEY` olarak yalnızca sunucuda tutulur. Anahtar veya servis yoksa arayüz açık hata gösterir; SSS yedeği kullanılmaz. Sunucu, role göre izin verilen ders/sınav bağlamını gönderir ve kullanıcının kendi sohbet geçmişini gösterir. Yalnızca sentetik proje verisi kullanın.
 
 ## Yayına alma
 
-backend/Dockerfile API'yi .NET 10 ile derler. Render'da aynı bölgede PostgreSQL oluşturup web servisine DATABASE_URL, Jwt__Key, AllowedOrigins ve isteğe bağlı OPENAI_API_KEY değişkenlerini tanımlayın. Jwt__Key en az 32 bayt rastgele bir değer olmalı; repoya veya loglara koymayın. Yayın servisi başlangıçta veritabanı şemasını oluşturur. Kalıcı kullanıcı verisi için yedekleme sunan ücretli Postgres planı veya ayrı bir kalıcı PostgreSQL sağlayıcısı kullanın.
+Yayın altyapısı kökteki `render.yaml` ile tanımlıdır: React arayüzü Render Static Site, ASP.NET Core API Render Docker Web Service, PostgreSQL ise Neon üzerinde çalışır. İki Render servisi Frankfurt bölgesinde yapılandırılmıştır; Neon bölgesini de uygulamaya en yakın Avrupa bölgesinden seçin.
 
-Ücretsiz Render PostgreSQL deneme içindir ve 30 gün sonra sona erer. Kalıcı veri deposu olarak kullanmayın. Render statik sitesi VITE_API_URL=https://api-host/api değişkeniyle API adresini almalıdır. API AllowedOrigins listesine statik sitenin HTTPS adresini koyun.
+1. GitHub'daki `main` dalında `render.yaml` bulunduğundan emin olun ve Render'da **New > Blueprint** ile bu depoyu bağlayın.
+2. Neon'da boş bir PostgreSQL veritabanı oluşturun. Bağlantı dizesini Render API servisinin `DATABASE_URL` değişkenine girin; uygulama bağlantıyı TLS ile kurar ve boş veritabanının şemasını ilk açılışta oluşturur.
+3. API servisinde `AllowedOrigins` değerini, Render frontend servisinin yayınlanan tam origin adresiyle ayarlayın (ör. `https://kampusakisi-frontend.onrender.com`; sona `/` eklemeyin).
+4. Frontend servisinde `VITE_API_URL` değerini API adresi ve `/api` yolu ile ayarlayın (ör. `https://kampusakisi-api.onrender.com/api`), sonra frontend'i yeniden deploy edin.
+5. İlk yönetici hesabı için API ortamında `BootstrapAdmin__Email` ve en az 16 karakterli, harf ve rakam içeren `BootstrapAdmin__Password` değerlerini tanımlayın. İlk açılış boş veritabanında yönetici oluşturur. Örnek/demo hesapları üretim ortamında eklenmez.
+6. Asistan kullanılacaksa `GROQ_API_KEY` değerini yalnızca API servisinin gizli ortam değişkenlerine girin. Render `Jwt__Key` değerini otomatik üretir. Hiçbir sır değerini Git'e veya bu sohbete koymayın.
+
+Render ücretsiz web servisi 15 dakika trafik almadığında uykuya geçer ve sonraki ilk istekte yaklaşık bir dakika içinde açılır; bu kurulum canlı demo içindir, kesintisiz üretim hizmeti değildir. Sürekli erişilebilirlik gerekiyorsa API için ücretli Render planı seçin. Neon bağlantı adresini, admin parolasını veya gerçek kullanıcı verilerini repoya eklemeyin. Yerel Docker veritabanı otomatik olarak canlıya kopyalanmaz; mevcut verilerin aktarımı ayrıca yedekleme ve kullanıcı onayı gerektirir.
 
 ## Doğrulama
 
-frontend klasöründe npm run lint ve npm run build; depo kökünde dotnet build backend/backend.csproj çalıştırın. API senaryoları giriş, rol doğrulama, ders kaydı, chatbot fallback, plan üretme/yayınlama ve kişisel sınav listesini kapsar.
+frontend klasöründe `npm run lint` ve `npm run build`; depo kökünde `./tools/dotnet/dotnet.exe build backend/backend.csproj` çalıştırın.

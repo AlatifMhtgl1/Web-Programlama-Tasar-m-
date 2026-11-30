@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text;
 using backend.Data;
 using backend.Models;
+using backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -25,8 +26,8 @@ public class AuthController(AppDbContext db, IConfiguration config, PasswordHash
         var email = request.Email?.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(request.AdSoyad) || request.AdSoyad.Trim().Length > 120 ||
             string.IsNullOrWhiteSpace(email) || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email) ||
-            string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 10 || request.Password.Length > 128)
-            return BadRequest(new { message = "Ad soyad, geçerli e-posta ve 10-128 karakter arası şifre girin." });
+            !PasswordRules.IsValid(request.Password))
+            return BadRequest(new { message = "Ad soyad, geçerli e-posta ve harf-rakam içeren 8-128 karakter arası şifre girin." });
 
         if (await db.Users.AnyAsync(x => x.Email == email, cancellationToken))
             return Conflict(new { message = "Bu e-posta adresi zaten kayıtlı." });

@@ -89,6 +89,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             entity.Property(x => x.Ad).HasMaxLength(120).IsRequired();
             entity.Property(x => x.OturumSaatleri).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.SecimBaslangic).HasColumnType("timestamp without time zone");
+            entity.Property(x => x.SecimBitis).HasColumnType("timestamp without time zone");
+            entity.Property(x => x.SinavBaslangic).HasColumnType("timestamp without time zone");
+            entity.Property(x => x.SinavBitis).HasColumnType("timestamp without time zone");
         });
 
         modelBuilder.Entity<ExamPreference>(entity =>
@@ -116,13 +120,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         if (await db.Users.AnyAsync(cancellationToken)) return;
 
         var hasher = new PasswordHasher<User>();
-        var admin = DemoUser("Sistem Yöneticisi", "admin@kostu.edu.tr", "Admin");
-        var lecturer = DemoUser("Dr. Fulya Akdeniz", "hoca@kostu.edu.tr", "Akademisyen");
-        var student = DemoUser("Ali Yılmaz", "ogrenci@kostu.edu.tr", "Ogrenci", "240502001");
+        var admin = DemoUser("Sistem Yöneticisi", "admin@kampusakisi.test", "Admin");
+        var lecturer = DemoUser("Dr. Fulya Akdeniz", "akademisyen@kampusakisi.test", "Akademisyen");
+        var student = DemoUser("Ali Yılmaz", "ogrenci@kampusakisi.test", "Ogrenci", "240502001");
 
-        admin.PasswordHash = hasher.HashPassword(admin, "Admin123!");
-        lecturer.PasswordHash = hasher.HashPassword(lecturer, "Hoca1234!");
-        student.PasswordHash = hasher.HashPassword(student, "Ogrenci123!");
+        admin.PasswordHash = hasher.HashPassword(admin, "AkisAdmin2026!Demo");
+        lecturer.PasswordHash = hasher.HashPassword(lecturer, "Akademisyen2026!Demo");
+        student.PasswordHash = hasher.HashPassword(student, "Ogrenci2026!Demo");
 
         db.Users.AddRange(admin, lecturer, student);
         db.Rooms.AddRange(

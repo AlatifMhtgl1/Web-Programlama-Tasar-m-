@@ -1,3 +1,4 @@
+using System.Globalization;
 using backend.Data;
 using backend.Models;
 using Microsoft.EntityFrameworkCore;
@@ -16,8 +17,13 @@ public class ExamPlanningService(AppDbContext db)
         db.ExamSessions.RemoveRange(await db.ExamSessions.Where(x => x.Durum == "Taslak").ToListAsync(ct));
         await db.SaveChangesAsync(ct);
         var publishedCourseIds = await db.ExamSessions.Where(x => x.Durum == "Yayında").Select(x => x.CourseId).ToListAsync(ct);
-        var courses = await db.Courses.Include(x => x.Kayitlar).Where(x => !publishedCourseIds.Contains(x.Id))
+        var courses = await db.Courses.Include(x => x.Kayitlar)
+            .Where(x => !publishedCourseIds.Contains(x.Id) && x.Kayitlar.Any())
             .OrderByDescending(x => x.Kayitlar.Count).ToListAsync(ct);
+        var courseIds = courses.Select(x => x.Id).ToArray();
+        var preferences = await db.ExamPreferences.AsNoTracking()
+            .Where(x => courseIds.Contains(x.CourseId))
+            .ToDictionaryAsync(x => x.CourseId, ct);
         var published = await db.ExamSeats.Include(x => x.ExamSession).Where(x => x.ExamSession!.Durum == "Yayında")
             .Select(x => new { x.StudentId, x.RoomId, x.ExamSession!.Baslangic, x.ExamSession.Bitis }).ToListAsync(ct);
         var slots = MakeSlots(term).ToList();
@@ -27,8 +33,12 @@ public class ExamPlanningService(AppDbContext db)
         foreach (var course in courses)
         {
             var ids = course.Kayitlar.Select(x => x.StudentId).Distinct().ToArray();
+            preferences.TryGetValue(course.Id, out var preference);
             var placed = false;
-            foreach (var localStart in slots)
+            var candidateSlots = slots
+                .OrderByDescending(localStart => MatchesPreference(preference, localStart))
+                .ThenBy(localStart => localStart);
+            foreach (var localStart in candidateSlots)
             {
                 var start = CampusClock.ToUtc(localStart);
                 var end = start.AddMinutes(term.SinavSuresiDakika);
@@ -59,9 +69,32 @@ public class ExamPlanningService(AppDbContext db)
         await tx.CommitAsync(ct);
         var exams = await db.ExamSessions.AsNoTracking().Include(x => x.Course).Include(x => x.Koltuklar).ThenInclude(x => x.Room)
             .Where(x => x.Durum == "Taslak").OrderBy(x => x.Baslangic).ToListAsync(ct);
-        return new { exams = exams.Select(x => new { x.Id, dersKod = x.Course!.Kod, dersAd = x.Course.Ad,
-                oturum = $"{CampusClock.FromUtc(x.Baslangic):dd.MM.yyyy HH:mm}-{CampusClock.FromUtc(x.Bitis):HH:mm}",
-                salon = string.Join(", ", x.Koltuklar.Select(s => s.Room!.Ad).Distinct()), ogrenciSayisi = x.Koltuklar.Count, durum = x.Durum }),
+        var examResults = exams.Select(x =>
+        {
+            preferences.TryGetValue(x.CourseId, out var preference);
+            var localStart = CampusClock.FromUtc(x.Baslangic);
+            var preferredDays = PreferenceValues(preference?.TercihEdilenGun, ',');
+            var preferredSessions = PreferenceValues(preference?.TercihEdilenSaat, ';');
+            var hasStructuredPreference = preferredDays.Length > 0 || preferredSessions.Length > 0;
+            return new
+            {
+                x.Id,
+                dersKod = x.Course!.Kod,
+                dersAd = x.Course.Ad,
+                oturum = $"{localStart:dd.MM.yyyy HH:mm}-{CampusClock.FromUtc(x.Bitis):HH:mm}",
+                salon = string.Join(", ", x.Koltuklar.Select(s => s.Room!.Ad).Distinct()),
+                ogrenciSayisi = x.Koltuklar.Count,
+                durum = x.Durum,
+                lecturerPreference = preference is null ? null : new
+                {
+                    days = preferredDays,
+                    sessions = preferredSessions,
+                    note = preference.TercihMetni,
+                    matched = hasStructuredPreference ? MatchesPreference(preference, localStart) : (bool?)null
+                }
+            };
+        }).ToList();
+        return new { exams = examResults,
             unplaced, unplacedDetails = unplaced };
     }
 
@@ -105,5 +138,23 @@ public class ExamPlanningService(AppDbContext db)
 
     public bool IsAllowedStart(TermSettings term, DateTime startUtc) =>
         MakeSlots(term).Any(local => CampusClock.ToUtc(local) == DateTime.SpecifyKind(startUtc, DateTimeKind.Utc));
+
+    private static bool MatchesPreference(ExamPreference? preference, DateTime localStart)
+    {
+        var preferredDays = PreferenceValues(preference?.TercihEdilenGun, ',');
+        var preferredSessions = PreferenceValues(preference?.TercihEdilenSaat, ';');
+        if (preferredDays.Length == 0 && preferredSessions.Length == 0) return false;
+
+        var dayMatches = preferredDays.Length == 0 ||
+            preferredDays.Contains(ScheduleRules.DayCode(localStart), StringComparer.Ordinal);
+        var sessionMatches = preferredSessions.Length == 0 ||
+            preferredSessions.Contains(localStart.ToString("HH:mm", CultureInfo.InvariantCulture), StringComparer.Ordinal);
+        return dayMatches && sessionMatches;
+    }
+
+    private static string[] PreferenceValues(string? value, char separator) =>
+        string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split(separator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 }
 

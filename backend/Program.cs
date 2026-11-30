@@ -11,23 +11,19 @@ using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
-var databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
-var connectionString = databaseUrl is null
-    ? builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=akademik.db"
-    : RenderConnectionString(databaseUrl);
+var databaseUrl = builder.Configuration["DATABASE_URL"];
+var connectionString = !string.IsNullOrWhiteSpace(databaseUrl)
+    ? PostgresConnectionString(databaseUrl)
+    : builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+    throw new InvalidOperationException("PostgreSQL bağlantısı gerekli. DATABASE_URL veya ConnectionStrings__DefaultConnection ayarlayın.");
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-{
-    if (databaseUrl is not null || connectionString.StartsWith("Host=", StringComparison.OrdinalIgnoreCase))
-        options.UseNpgsql(connectionString);
-    else
-        options.UseSqlite(connectionString);
-});
+builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.AddScoped<EnrollmentService>();
 builder.Services.AddScoped<ExamPlanningService>();
 builder.Services.AddScoped<AssistantService>();
 builder.Services.AddScoped<PasswordHasher<User>>();
-builder.Services.AddHttpClient("openai", client => client.Timeout = TimeSpan.FromSeconds(12));
+builder.Services.AddHttpClient("groq", client => client.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -95,13 +91,22 @@ app.UseCors("FrontendCors");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapHealthChecks("/health");
+app.MapGet("/health/database", async (AppDbContext db, CancellationToken ct) =>
+    await db.Database.CanConnectAsync(ct)
+        ? Results.Ok(new { status = "ok", database = "PostgreSQL" })
+        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
 app.MapControllers();
 app.Run();
 
-static string RenderConnectionString(string url)
+static string PostgresConnectionString(string value)
 {
-    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) throw new InvalidOperationException("DATABASE_URL geçersiz.");
+    if (value.StartsWith("Host=", StringComparison.OrdinalIgnoreCase)) return value;
+    if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+        uri.Scheme is not ("postgres" or "postgresql"))
+        throw new InvalidOperationException("DATABASE_URL geçerli bir PostgreSQL bağlantısı olmalıdır.");
     var userInfo = uri.UserInfo.Split(':', 2);
+    if (userInfo.Length == 0 || string.IsNullOrWhiteSpace(userInfo[0]))
+        throw new InvalidOperationException("DATABASE_URL içinde PostgreSQL kullanıcı adı eksik.");
     var builder = new NpgsqlConnectionStringBuilder
     {
         Host = uri.Host,

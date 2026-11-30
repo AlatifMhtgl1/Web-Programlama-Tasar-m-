@@ -1,20 +1,31 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Building2,
   CalendarRange,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  BookOpen,
+  CalendarDays,
+  ClipboardList,
+  Pencil,
   Play,
+  RefreshCw,
+  Search,
+  Sparkles,
   ShieldCheck,
+  Trash2,
   Upload,
+  Users,
+  X,
 } from "lucide-react";
 import http from "../api/http";
 
-export default function AdminPage() {
+export default function AdminPage({ user }) {
   const [sekme, setSekme] = useState("ders-donem"); // "ders-donem" | "veri-yukle" | "sinav-plani" | "raporlar"
   const [mesaj, setMesaj] = useState("");
   const [hata, setHata] = useState("");
+  const [apiDurumu, setApiDurumu] = useState("yukleniyor");
 
   // Ders & Derslik & Dönem state'leri (FR-2.1, FR-2.3, FR-2.4)
   const [dersForm, setDersForm] = useState({
@@ -27,11 +38,18 @@ export default function AdminPage() {
     bitis: "11:00",
     derslik: "",
   });
+  const [duzenlenenDersId, setDuzenlenenDersId] = useState(null);
+  const [dersler, setDersler] = useState([]);
+  const [dersArama, setDersArama] = useState("");
+  const [kontenjanFiltresi, setKontenjanFiltresi] = useState("hepsi");
+  const [silinecekDers, setSilinecekDers] = useState(null);
+  const [dersSiliniyor, setDersSiliniyor] = useState(false);
 
   const [derslikForm, setDerslikForm] = useState({
     ad: "",
     kapasite: 40,
   });
+  const [duzenlenenDerslikId, setDuzenlenenDerslikId] = useState(null);
 
   const [donemForm, setDonemForm] = useState({
     ad: "2026-2027 Güz Dönemi",
@@ -40,6 +58,7 @@ export default function AdminPage() {
     sinavBaslangic: "2027-01-10",
     sinavBitis: "2027-01-22",
     oturumlar: "09:00-12:00;13:00-16:00",
+    sinavSuresiDakika: 90,
   });
 
   // Excel/CSV yükleme state'leri (FR-3.1 - FR-3.5)
@@ -51,22 +70,95 @@ export default function AdminPage() {
   const [raporlar, setRaporlar] = useState([]);
   const [kullanicilar, setKullanicilar] = useState([]);
   const [salonlar, setSalonlar] = useState([]);
-  useEffect(() => {
-    Promise.all([http.get("/admin/reports"), http.get("/admin/users"), http.get("/admin/rooms")])
-      .then(([reports, users, rooms]) => {
-        setRaporlar(reports.data); setKullanicilar(users.data); setSalonlar(rooms.data);
-        setDersForm((current) => ({ ...current,
-          akademisyenId: current.akademisyenId || String(users.data.find((x) => x.rol === "Akademisyen")?.id || ""),
-          derslik: current.derslik || rooms.data[0]?.ad || ""
-        }));
-      })
-      .catch(() => setHata("Yönetim verileri yüklenemedi. API bağlantısını kontrol edin."));
+  const [genelBakis, setGenelBakis] = useState({ courses: 0, students: 0, lecturers: 0, rooms: 0, enrollments: 0, publishedExams: 0 });
+  const [kullaniciArama, setKullaniciArama] = useState("");
+  const [rolFiltresi, setRolFiltresi] = useState("hepsi");
+  const [durumFiltresi, setDurumFiltresi] = useState("hepsi");
+  const genelBakisYukle = async () => {
+    try { const { data } = await http.get("/admin/overview"); setGenelBakis(data); } catch { /* Kalan yönetim bölümleri çalışmaya devam eder. */ }
+  };
+  const yonetimVerileriniYukle = useCallback(async () => {
+    const results = await Promise.allSettled([
+      http.get("/admin/overview"),
+      http.get("/admin/reports"),
+      http.get("/admin/users"),
+      http.get("/admin/rooms"),
+      http.get("/admin/courses"),
+      http.get("/admin/terms"),
+    ]);
+    const [overview, reports, users, rooms, courses, term] = results;
+    const loadedCount = results.filter((result) => result.status === "fulfilled").length;
+
+    if (overview.status === "fulfilled") setGenelBakis(overview.value.data);
+    if (reports.status === "fulfilled") setRaporlar(reports.value.data);
+    if (users.status === "fulfilled") setKullanicilar(users.value.data);
+    if (rooms.status === "fulfilled") setSalonlar(rooms.value.data);
+    if (courses.status === "fulfilled") setDersler(courses.value.data);
+    if (term.status === "fulfilled" && term.value.data) {
+      setDonemForm((current) => ({ ...current, ...term.value.data }));
+    }
+
+    if (users.status === "fulfilled" && rooms.status === "fulfilled") {
+      setDersForm((current) => ({ ...current,
+        akademisyenId: current.akademisyenId || String(users.value.data.find((x) => x.rol === "Akademisyen")?.id || ""),
+        derslik: current.derslik || rooms.value.data[0]?.ad || ""
+      }));
+    }
+
+    setApiDurumu(loadedCount === results.length ? "cevrimici" : loadedCount > 0 ? "kismi" : "kesik");
+    if (loadedCount === results.length) setHata("");
+    else if (loadedCount > 0) setHata("Bazı yönetim verileri yüklenemedi. Yeniden deneyebilir veya kullanılabilen bölümlerde devam edebilirsiniz.");
+    else setHata("Yönetim API'sine ulaşılamadı. Veritabanı ve API çalıştığında yeniden deneyin.");
   }, []);
+
+  useEffect(() => { void Promise.resolve().then(yonetimVerileriniYukle); }, [yonetimVerileriniYukle]);
 
   const temizleUyari = () => {
     setMesaj("");
     setHata("");
   };
+
+  const filtreliKullanicilar = useMemo(() => {
+    const query = kullaniciArama.trim().toLocaleLowerCase("tr-TR");
+    return kullanicilar.filter((account) => {
+      const matchesQuery = !query || [account.adSoyad, account.email, account.ogrenciNo, account.rol]
+        .some((value) => String(value || "").toLocaleLowerCase("tr-TR").includes(query));
+      const matchesRole = rolFiltresi === "hepsi" || account.rol === rolFiltresi;
+      const matchesStatus = durumFiltresi === "hepsi" || (durumFiltresi === "etkin" ? account.aktif : !account.aktif);
+      return matchesQuery && matchesRole && matchesStatus;
+    });
+  }, [kullanicilar, kullaniciArama, rolFiltresi, durumFiltresi]);
+
+  const filtreliDersler = useMemo(() => {
+    const query = dersArama.trim().toLocaleLowerCase("tr-TR");
+    return dersler.filter((course) => {
+      const matchesQuery = !query || [course.kod, course.ad, course.akademisyen]
+        .some((value) => String(value || "").toLocaleLowerCase("tr-TR").includes(query));
+      const capacity = Number(course.kontenjan) || 0;
+      const enrollment = Number(course.kayitliSayisi) || 0;
+      const fillRate = capacity > 0 ? enrollment / capacity : 1;
+      const matchesCapacity = kontenjanFiltresi === "hepsi" ||
+        (kontenjanFiltresi === "yer-var" && enrollment < capacity) ||
+        (kontenjanFiltresi === "dolmak-uzere" && fillRate >= 0.8 && fillRate < 1) ||
+        (kontenjanFiltresi === "dolu" && enrollment >= capacity);
+      return matchesQuery && matchesCapacity;
+    });
+  }, [dersler, dersArama, kontenjanFiltresi]);
+  const dersYonetimOzeti = useMemo(() => {
+    const kapasite = dersler.reduce((sum, course) => sum + (Number(course.kontenjan) || 0), 0);
+    const kayitli = dersler.reduce((sum, course) => sum + (Number(course.kayitliSayisi) || 0), 0);
+    const dolmakUzere = dersler.filter((course) => {
+      const capacity = Number(course.kontenjan) || 0;
+      const enrollment = Number(course.kayitliSayisi) || 0;
+      return capacity > 0 && enrollment < capacity && enrollment / capacity >= 0.8;
+    }).length;
+    return {
+      toplamKapasite: kapasite,
+      bosYer: Math.max(0, kapasite - kayitli),
+      doluluk: kapasite > 0 ? Math.round(kayitli / kapasite * 100) : 0,
+      dolmakUzere,
+    };
+  }, [dersler]);
 
   const handleDersEkle = async (e) => {
     e.preventDefault();
@@ -76,13 +168,44 @@ export default function AdminPage() {
       return;
     }
     try {
-      await http.post("/admin/courses", { ...dersForm, akademisyenId: Number(dersForm.akademisyenId), kontenjan: Number(dersForm.kontenjan) });
+      const body = { ...dersForm, akademisyenId: Number(dersForm.akademisyenId), kontenjan: Number(dersForm.kontenjan) };
+      if (duzenlenenDersId) await http.put(`/admin/courses/${duzenlenenDersId}`, body);
+      else await http.post("/admin/courses", body);
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
       return;
     }
-    setMesaj(`'${dersForm.kod}' ders kaydı işlendi.`);
-    setDersForm({ ...dersForm, kod: "", ad: "" });
+    setMesaj(`'${dersForm.kod}' dersi ${duzenlenenDersId ? "güncellendi" : "kaydedildi"}.`);
+    setDuzenlenenDersId(null);
+    setDersForm({ kod: "", ad: "", akademisyenId: dersForm.akademisyenId, kontenjan: 35, gun: "Pzt", baslangic: "09:00", bitis: "11:00", derslik: dersForm.derslik });
+    const { data } = await http.get("/admin/courses"); setDersler(data);
+    await genelBakisYukle();
+  };
+
+  const handleDersDuzenle = (course) => {
+    const slot = course.saatler?.[0] || {};
+    setDersForm({ kod: course.kod, ad: course.ad, akademisyenId: String(course.akademisyenId), kontenjan: course.kontenjan,
+      gun: slot.gun || "Pzt", baslangic: slot.baslangic || "09:00", bitis: slot.bitis || "11:00", derslik: slot.derslik || "" });
+    setDuzenlenenDersId(course.id); temizleUyari(); window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleDersSil = async () => {
+    if (!silinecekDers || dersSiliniyor) return;
+    const course = silinecekDers;
+    temizleUyari();
+    setDersSiliniyor(true);
+    try {
+      await http.delete(`/admin/courses/${course.id}?confirm=true`);
+      const { data } = await http.get("/admin/courses"); setDersler(data);
+      await genelBakisYukle();
+      setMesaj(`${course.kod} dersi silindi.`);
+      setSilinecekDers(null);
+    } catch (err) {
+      setHata(err.response?.data?.message || "Ders silinemedi.");
+      setSilinecekDers(null);
+    } finally {
+      setDersSiliniyor(false);
+    }
   };
 
   const handleDerslikEkle = async (e) => {
@@ -93,22 +216,48 @@ export default function AdminPage() {
       return;
     }
     try {
-      await http.post("/admin/rooms", derslikForm);
+      if (duzenlenenDerslikId) await http.put(`/admin/rooms/${duzenlenenDerslikId}`, { ...derslikForm, kapasite: Number(derslikForm.kapasite) });
+      else await http.post("/admin/rooms", { ...derslikForm, kapasite: Number(derslikForm.kapasite) });
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
       return;
     }
-    setMesaj(`'${derslikForm.ad}' dersliği (${derslikForm.kapasite} kapasite) kaydedildi.`);
+    setMesaj(`'${derslikForm.ad}' dersliği ${duzenlenenDerslikId ? "güncellendi" : "kaydedildi"}.`);
+    setDuzenlenenDerslikId(null);
     setDerslikForm({ ad: "", kapasite: 40 });
     const { data } = await http.get("/admin/rooms");
     setSalonlar(data);
+    await genelBakisYukle();
     if (!dersForm.derslik && data.length) setDersForm((current) => ({ ...current, derslik: data[0].ad }));
   };
 
-  const handleRolDegistir = async (user, role, active = user.aktif) => {
+  const handleDerslikSil = async (room) => {
+    if (!window.confirm(`${room.ad} dersliği silinsin mi? Kullanıldığı ders veya sınav varsa silme engellenir.`)) return;
+    temizleUyari();
     try {
-      await http.put("/admin/users/" + user.id, { rol: role, aktif: active });
-      const { data } = await http.get("/admin/users"); setKullanicilar(data); setMesaj("Kullanıcı yetkisi güncellendi.");
+      await http.delete(`/admin/rooms/${room.id}`);
+      const { data } = await http.get("/admin/rooms"); setSalonlar(data);
+      await genelBakisYukle();
+      setDersForm((current) => ({ ...current, derslik: current.derslik === room.ad ? (data[0]?.ad || "") : current.derslik }));
+      setMesaj(`${room.ad} dersliği silindi.`);
+    } catch (err) { setHata(err.response?.data?.message || "Derslik silinemedi."); }
+  };
+
+  const handleDerslikDuzenle = (room) => {
+    setDerslikForm({ ad: room.ad, kapasite: room.kapasite });
+    setDuzenlenenDerslikId(room.id);
+    temizleUyari();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleRolDegistir = async (account, role, active = account.aktif) => {
+    if (account.id === user?.id && (role !== "Admin" || !active)) {
+      setHata("Kendi yönetici hesabınızın rolünü veya etkinliğini değiştiremezsiniz.");
+      return;
+    }
+    try {
+      await http.put("/admin/users/" + account.id, { rol: role, aktif: active });
+      const { data } = await http.get("/admin/users"); setKullanicilar(data); await genelBakisYukle(); setMesaj("Kullanıcı yetkisi güncellendi.");
     } catch (err) { setHata(err.response?.data?.message || "Kullanıcı güncellenemedi."); }
   };
 
@@ -116,7 +265,7 @@ export default function AdminPage() {
     e.preventDefault();
     temizleUyari();
     try {
-      await http.post("/admin/terms", donemForm);
+      await http.post("/admin/terms", { ...donemForm, sinavSuresiDakika: Number(donemForm.sinavSuresiDakika) });
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
       return;
@@ -161,6 +310,7 @@ export default function AdminPage() {
         headers: { "Content-Type": "multipart/form-data" },
       });
       if (data?.summary) setYuklemeOzeti(data.summary);
+      await genelBakisYukle();
       setMesaj(`'${dosya.name}' dosyası işlendi.`);
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
@@ -196,6 +346,7 @@ export default function AdminPage() {
       return;
     }
     setPlanDurumu("Yayında");
+    await genelBakisYukle();
     setMesaj("Sınav planı yayınlandı; öğrenci ve akademisyenlere görünür duruma geçti.");
   };
 
@@ -215,54 +366,44 @@ export default function AdminPage() {
     } catch { setHata("Rapor indirilemedi."); }
   };
 
-  return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800">Admin Yönetim Paneli</h1>
-          <p className="text-sm text-slate-500">
-            Ders, derslik, dönem, veri yükleme, sınav planlama ve raporlama işlemleri[cite: 7, 8, 9, 13].
-          </p>
-        </div>
+  const firstName = user?.adSoyad?.trim().split(/\s+/)[0] || "Yönetici";
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setSekme("ders-donem")}
-            className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer ${
-              sekme === "ders-donem" ? "bg-sky-600 text-white" : "bg-white border border-slate-300 text-slate-700"
-            }`}
-          >
-            Ders / Derslik / Dönem
-          </button>
-          <button
-            type="button"
-            onClick={() => setSekme("veri-yukle")}
-            className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer ${
-              sekme === "veri-yukle" ? "bg-sky-600 text-white" : "bg-white border border-slate-300 text-slate-700"
-            }`}
-          >
-            Excel / CSV Yükle
-          </button>
-          <button
-            type="button"
-            onClick={() => setSekme("sinav-plani")}
-            className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer ${
-              sekme === "sinav-plani" ? "bg-sky-600 text-white" : "bg-white border border-slate-300 text-slate-700"
-            }`}
-          >
-            Sınav Planı
-          </button>
-          <button
-            type="button"
-            onClick={() => setSekme("raporlar")}
-            className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer ${
-              sekme === "raporlar" ? "bg-sky-600 text-white" : "bg-white border border-slate-300 text-slate-700"
-            }`}
-          >
-            Raporlar
-          </button>
+  return (
+    <main className="dashboard-page admin-dashboard">
+      <header className="dashboard-hero admin-hero">
+        <div className="dashboard-hero-copy">
+          <div className="dashboard-eyebrow"><Sparkles size={13} /> KAMPÜS OPERASYON MERKEZİ</div>
+          <h1>Merhaba, {firstName}.<br />Kampüsünüz tek merkezde.</h1>
+          <p>Dönem akışını yönetin, verileri içe aktarın ve sınav programını güvenle planlayın.</p>
         </div>
+        <aside className="dashboard-hero-side">
+          <small>YÖNETİM DURUMU</small>
+          <strong>{genelBakis.publishedExams ? "Sınav programı yayında" : "Planlama alanı hazır"}</strong>
+          <span>{genelBakis.courses} ders ve {genelBakis.rooms} derslik için yönetim araçları kullanılabilir.</span>
+          <div className="admin-api-status-row">
+            <span className={`dashboard-status ${apiDurumu === "kesik" || apiDurumu === "kismi" ? "closed" : ""} ${apiDurumu === "yukleniyor" ? "pending" : ""}`}>
+              {apiDurumu === "cevrimici" ? "API bağlantısı hazır" : apiDurumu === "yukleniyor" ? "Yönetim verileri yükleniyor" : apiDurumu === "kismi" ? "Kısmi bağlantı" : "API bağlantısı yok"}
+            </span>
+            <button type="button" className="admin-refresh-button" onClick={() => { setApiDurumu("yukleniyor"); yonetimVerileriniYukle(); }} disabled={apiDurumu === "yukleniyor"}>
+              <RefreshCw size={13} /> {apiDurumu === "cevrimici" ? "Verileri yenile" : "Yeniden dene"}
+            </button>
+          </div>
+        </aside>
+      </header>
+
+      <section className="dashboard-kpi-grid admin-kpi-grid" aria-label="Sistem özeti">
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><BookOpen size={19} /></div><div><span>Aktif ders</span><strong>{genelBakis.courses}</strong><small>ders kataloğunda</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><Users size={19} /></div><div><span>Öğrenci</span><strong>{genelBakis.students}</strong><small>{genelBakis.lecturers} akademisyen hesabı</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><Building2 size={19} /></div><div><span>Derslik</span><strong>{genelBakis.rooms}</strong><small>tanımlı kampüs alanı</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><ClipboardList size={19} /></div><div><span>Ders kaydı</span><strong>{genelBakis.enrollments}</strong><small>öğrenci-ders eşleşmesi</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><CalendarDays size={19} /></div><div><span>Yayınlanan sınav</span><strong>{genelBakis.publishedExams}</strong><small>aktif sınav oturumu</small></div></article>
+      </section>
+
+      <div className="admin-tabbar" role="tablist" aria-label="Yönetim bölümleri">
+        <button type="button" role="tab" aria-selected={sekme === "ders-donem"} onClick={() => setSekme("ders-donem")} className={`admin-tab ${sekme === "ders-donem" ? "active" : ""}`}><BookOpen size={15} />Dersler & dönem</button>
+        <button type="button" role="tab" aria-selected={sekme === "veri-yukle"} onClick={() => setSekme("veri-yukle")} className={`admin-tab ${sekme === "veri-yukle" ? "active" : ""}`}><FileSpreadsheet size={15} />Veri aktarımı</button>
+        <button type="button" role="tab" aria-selected={sekme === "sinav-plani"} onClick={() => setSekme("sinav-plani")} className={`admin-tab ${sekme === "sinav-plani" ? "active" : ""}`}><CalendarRange size={15} />Sınav planı</button>
+        <button type="button" role="tab" aria-selected={sekme === "raporlar"} onClick={() => setSekme("raporlar")} className={`admin-tab ${sekme === "raporlar" ? "active" : ""}`}><Download size={15} />Raporlar</button>
       </div>
 
       {mesaj && (
@@ -282,7 +423,7 @@ export default function AdminPage() {
       {sekme === "ders-donem" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <form onSubmit={handleDersEkle} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
-            <h2 className="font-bold text-slate-800 text-base">Ders Ekle</h2>
+            <h2 className="font-bold text-slate-800 text-base">{duzenlenenDersId ? "Dersi Düzenle" : "Ders Ekle"}</h2>
             <div className="grid grid-cols-2 gap-3">
               <input
                 type="text"
@@ -342,15 +483,18 @@ export default function AdminPage() {
                 {salonlar.map((x) => <option key={x.id} value={x.ad}>{x.ad} · {x.kapasite} kişi</option>)}
               </select>
             </div>
-            <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
-              Dersi Kaydet
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
+                {duzenlenenDersId ? "Değişiklikleri Kaydet" : "Dersi Kaydet"}
+              </button>
+              {duzenlenenDersId && <button type="button" onClick={() => { setDuzenlenenDersId(null); setDersForm({ kod: "", ad: "", akademisyenId: dersForm.akademisyenId, kontenjan: 35, gun: "Pzt", baslangic: "09:00", bitis: "11:00", derslik: dersForm.derslik }); }} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 text-slate-700 cursor-pointer"><X className="w-4 h-4" /> Vazgeç</button>}
+            </div>
           </form>
 
           <form onSubmit={handleDerslikEkle} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
             <div className="flex items-center gap-2">
               <Building2 className="w-5 h-5 text-sky-600" />
-              <h2 className="font-bold text-slate-800 text-base">Derslik Ekle</h2>
+              <h2 className="font-bold text-slate-800 text-base">{duzenlenenDerslikId ? "Dersliği Düzenle" : "Derslik Ekle"}</h2>
             </div>
             <input
               type="text"
@@ -367,60 +511,140 @@ export default function AdminPage() {
               onChange={(e) => setDerslikForm({ ...derslikForm, kapasite: e.target.value })}
               className="w-full border border-slate-300 rounded-lg px-3 py-2"
             />
-            <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
-              Dersliği Kaydet
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
+                {duzenlenenDerslikId ? "Değişiklikleri Kaydet" : "Dersliği Kaydet"}
+              </button>
+              {duzenlenenDerslikId && <button type="button" onClick={() => { setDuzenlenenDerslikId(null); setDerslikForm({ ad: "", kapasite: 40 }); }} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 text-slate-700 cursor-pointer"><X className="w-4 h-4" /> Vazgeç</button>}
+            </div>
           </form>
+
+          <section className="lg:col-span-2 admin-courses-panel">
+            <div className="admin-courses-heading">
+              <div>
+                <span className="admin-section-kicker">KATALOG YÖNETİMİ</span>
+                <h2>Dersler ve kapasite</h2>
+                <p>Ders programlarını, akademisyenleri ve kontenjan durumunu tek bakışta yönetin.</p>
+              </div>
+              <span className="admin-course-count">{filtreliDersler.length}<small> / {dersler.length} ders</small></span>
+            </div>
+            <div className="admin-course-insights" aria-label="Ders kataloğu özeti">
+              <article><span className="admin-insight-icon"><BookOpen size={16} /></span><div><small>Aktif katalog</small><strong>{dersler.length} ders</strong></div></article>
+              <article><span className="admin-insight-icon open"><Users size={16} /></span><div><small>Boş kontenjan</small><strong>{dersYonetimOzeti.bosYer} yer</strong></div></article>
+              <article><span className="admin-insight-icon warning"><Sparkles size={16} /></span><div><small>Dolmak üzere</small><strong>{dersYonetimOzeti.dolmakUzere} ders</strong></div></article>
+              <article className="admin-overall-fill"><div><small>Genel doluluk</small><strong>%{dersYonetimOzeti.doluluk}</strong></div><span>{dersYonetimOzeti.toplamKapasite} toplam kapasite</span></article>
+            </div>
+            {dersler.length > 0 && <div className="admin-course-toolbar">
+              <label className="course-search"><Search size={16} /><input value={dersArama} onChange={(e) => setDersArama(e.target.value)} placeholder="Ders kodu, adı veya akademisyen ara" aria-label="Dersleri ara" /></label>
+              <select value={kontenjanFiltresi} onChange={(e) => setKontenjanFiltresi(e.target.value)} aria-label="Kontenjan doluluğuna göre filtrele">
+                <option value="hepsi">Tüm dersler</option>
+                <option value="yer-var">Yer bulunanlar</option>
+                <option value="dolmak-uzere">%80 ve üzeri dolu</option>
+                <option value="dolu">Kontenjanı dolanlar</option>
+              </select>
+            </div>}
+            {dersler.length === 0 ? <div className="admin-course-empty"><BookOpen size={25} /><strong>Katalog henüz boş</strong><span>İlk dersi ekleyerek dönem planınızı oluşturmaya başlayın.</span></div> : filtreliDersler.length === 0 ? <div className="admin-course-empty"><Search size={24} /><strong>Sonuç bulunamadı</strong><span>Arama kelimesini veya kontenjan filtresini değiştirebilirsiniz.</span><button type="button" onClick={() => { setDersArama(""); setKontenjanFiltresi("hepsi"); }}>Filtreleri temizle</button></div> : <div className="admin-course-grid">
+              {filtreliDersler.map((course) => {
+                const slot = course.saatler?.[0];
+                const capacity = Number(course.kontenjan) || 0;
+                const enrollment = Number(course.kayitliSayisi) || 0;
+                const seatsLeft = Math.max(0, capacity - enrollment);
+                const fillRate = capacity > 0 ? Math.min(100, Math.round(enrollment / capacity * 100)) : 0;
+                const status = enrollment >= capacity
+                  ? { label: "Kontenjan dolu", tone: "full" }
+                  : fillRate >= 80
+                    ? { label: "Son yerler", tone: "warning" }
+                    : { label: "Kayıt açık", tone: "open" };
+                return <article className="admin-course-card" key={course.id}>
+                  <div className="admin-course-card-top">
+                    <span className="admin-course-mark"><BookOpen size={17} /></span>
+                    <span className={`admin-course-status ${status.tone}`}><i />{status.label}</span>
+                  </div>
+                  <div className="admin-course-title">
+                    <span>{course.kod}</span>
+                    <h3>{course.ad}</h3>
+                  </div>
+                  <div className="admin-course-details">
+                    <div><small>AKADEMİSYEN</small><strong><Users size={13} />{course.akademisyen}</strong></div>
+                    <div><small>DERS PROGRAMI</small><strong><CalendarDays size={13} />{slot ? `${slot.gun} · ${slot.baslangic}–${slot.bitis}` : "Tanımlanmamış"}</strong></div>
+                    <div><small>DERSLİK</small><strong><Building2 size={13} />{slot?.derslik || "Atanmamış"}</strong></div>
+                  </div>
+                  <div className="admin-course-capacity">
+                    <div><span>Kontenjan kullanımı</span><strong>{enrollment}<small> / {capacity}</small></strong></div>
+                    <div className="admin-capacity-track" role="progressbar" aria-label={`${course.kod} kontenjan doluluğu`} aria-valuenow={fillRate} aria-valuemin={0} aria-valuemax={100}><span className={fillRate >= 80 ? "warning" : ""} style={{ width: `${fillRate}%` }} /></div>
+                    <div className="admin-course-capacity-foot"><span>%{fillRate} dolu</span><span>{seatsLeft} boş yer</span></div>
+                  </div>
+                  <div className="admin-course-actions">
+                    <button type="button" className="admin-course-manage" onClick={() => handleDersDuzenle(course)} aria-label={`${course.kod} ders programını düzenle`}><Pencil size={14} />Programı düzenle</button>
+                    <button type="button" className="admin-course-delete" onClick={() => setSilinecekDers(course)} aria-label={`${course.kod} dersini sil`}><Trash2 size={15} /><span>Sil</span></button>
+                  </div>
+                </article>;
+              })}
+            </div>}
+          </section>
+
+          <section className="lg:col-span-2 admin-rooms-panel">
+            <div className="admin-rooms-heading"><div><span className="admin-section-kicker">KAMPÜS ALANLARI</span><h2>Derslikler ve kullanım</h2><p>Derslik kapasitesini ve o alanda planlanmış dersleri izleyin.</p></div><span className="admin-course-count">{salonlar.length}<small>derslik</small></span></div>
+            {salonlar.length === 0 ? <div className="admin-course-empty"><Building2 size={25} /><strong>Henüz derslik tanımlanmamış</strong><span>Yeni bir derslik ekleyerek ders programlarını oluşturmaya başlayın.</span></div> : <div className="admin-room-grid">
+              {salonlar.map((room) => {
+                const roomCourses = dersler.filter((course) => course.saatler?.some((slot) => slot.derslik === room.ad));
+                const peakEnrollment = roomCourses.reduce((peak, course) => Math.max(peak, Number(course.kayitliSayisi) || 0), 0);
+                const peakRate = room.kapasite > 0 ? Math.min(100, Math.round(peakEnrollment / room.kapasite * 100)) : 0;
+                return <article className="admin-room-card" key={room.id}>
+                  <div className="admin-room-card-head"><span className="admin-room-mark"><Building2 size={17} /></span><span className={`admin-room-state ${roomCourses.length ? "assigned" : ""}`}><i />{roomCourses.length ? `${roomCourses.length} ders atanmış` : "Program boş"}</span></div>
+                  <h3>{room.ad}</h3>
+                  <div className="admin-room-capacity"><span>Fiziksel kapasite</span><strong>{room.kapasite}<small> kişi</small></strong></div>
+                  <div className="admin-room-peak">
+                    <div><span>En kalabalık mevcut ders</span><strong>{peakEnrollment}/{room.kapasite}</strong></div>
+                    <div className="admin-capacity-track" role="progressbar" aria-label={`${room.ad} en yoğun ders kullanımı`} aria-valuenow={peakRate} aria-valuemin={0} aria-valuemax={100}><span className={peakRate >= 80 ? "warning" : ""} style={{ width: `${peakRate}%` }} /></div>
+                  </div>
+                  <div className="admin-room-courses"><small>BU DERSLİKTE</small><span>{roomCourses.length ? roomCourses.map((course) => course.kod).join(" · ") : "Henüz ders programlanmamış"}</span></div>
+                  <div className="admin-room-actions">
+                    <button type="button" onClick={() => handleDerslikDuzenle(room)} aria-label={`${room.ad} derslik bilgilerini düzenle`}><Pencil size={13} />Kapasiteyi düzenle</button>
+                    <button type="button" onClick={() => handleDerslikSil(room)} aria-label={`${room.ad} dersliğini sil`}><Trash2 size={14} /><span>Sil</span></button>
+                  </div>
+                </article>;
+              })}
+            </div>}
+          </section>
 
           <form onSubmit={handleDonemKaydet} className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
             <div className="flex items-center gap-2">
               <CalendarRange className="w-5 h-5 text-sky-600" />
               <h2 className="font-bold text-slate-800 text-base">Dönem, Seçim Penceresi ve Sınav Oturumları</h2>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                value={donemForm.ad}
-                onChange={(e) => setDonemForm({ ...donemForm, ad: e.target.value })}
-                className="border border-slate-300 rounded-lg px-3 py-2"
-              />
-              <input
-                type="date"
-                value={donemForm.secimBaslangic}
-                onChange={(e) => setDonemForm({ ...donemForm, secimBaslangic: e.target.value })}
-                className="border border-slate-300 rounded-lg px-3 py-2"
-              />
-              <input
-                type="date"
-                value={donemForm.secimBitis}
-                onChange={(e) => setDonemForm({ ...donemForm, secimBitis: e.target.value })}
-                className="border border-slate-300 rounded-lg px-3 py-2"
-              />
+            <div className="admin-term-grid">
+              <label>Dönem adı<input type="text" required value={donemForm.ad} onChange={(e) => setDonemForm({ ...donemForm, ad: e.target.value })} /></label>
+              <label>Ders seçimi başlangıcı<input type="date" required value={donemForm.secimBaslangic} onChange={(e) => setDonemForm({ ...donemForm, secimBaslangic: e.target.value })} /></label>
+              <label>Ders seçimi bitişi<input type="date" required value={donemForm.secimBitis} onChange={(e) => setDonemForm({ ...donemForm, secimBitis: e.target.value })} /></label>
+              <label>Sınav dönemi başlangıcı<input type="date" required value={donemForm.sinavBaslangic} onChange={(e) => setDonemForm({ ...donemForm, sinavBaslangic: e.target.value })} /></label>
+              <label>Sınav dönemi bitişi<input type="date" required value={donemForm.sinavBitis} onChange={(e) => setDonemForm({ ...donemForm, sinavBitis: e.target.value })} /></label>
+              <label>Sınav süresi (dakika)<input type="number" min="30" max="240" required value={donemForm.sinavSuresiDakika} onChange={(e) => setDonemForm({ ...donemForm, sinavSuresiDakika: e.target.value })} /></label>
+              <label className="admin-term-sessions">Günlük sınav oturumları<span className="admin-field-hint">Örnek biçim: 09:00-12:00;13:00-16:00</span><input type="text" required value={donemForm.oturumlar} onChange={(e) => setDonemForm({ ...donemForm, oturumlar: e.target.value })} /></label>
             </div>
-            <input
-              type="text"
-              value={donemForm.oturumlar}
-              onChange={(e) => setDonemForm({ ...donemForm, oturumlar: e.target.value })}
-              placeholder="Sınav oturumları (virgülle ayırın)"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2"
-            />
             <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
               Dönem Ayarlarını Kaydet
             </button>
           </form>
           <section className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-            <h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2>
-            <p className="text-xs text-slate-500">Öğrenci kayıtlarından akademisyen hesabı açabilir, devre dışı hesapları yeniden etkinleştirebilirsiniz.</p>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2><p className="text-xs text-slate-500 mt-1">Hesapları arayın, role göre süzün ve erişim durumlarını yönetin.</p></div><span className="course-state">{filtreliKullanicilar.length} / {kullanicilar.length} hesap</span></div>
+            <div className="admin-user-toolbar">
+              <label className="course-search"><Search size={16} /><input value={kullaniciArama} onChange={(e) => setKullaniciArama(e.target.value)} placeholder="Ad, e-posta veya öğrenci numarası ara" aria-label="Kullanıcıları ara" /></label>
+              <select value={rolFiltresi} onChange={(e) => setRolFiltresi(e.target.value)} aria-label="Role göre filtrele"><option value="hepsi">Tüm roller</option><option value="Ogrenci">Öğrenciler</option><option value="Akademisyen">Akademisyenler</option><option value="Admin">Yöneticiler</option></select>
+              <select value={durumFiltresi} onChange={(e) => setDurumFiltresi(e.target.value)} aria-label="Duruma göre filtrele"><option value="hepsi">Tüm durumlar</option><option value="etkin">Etkin hesaplar</option><option value="pasif">Devre dışı</option></select>
+            </div>
             <div className="divide-y divide-slate-100">
-              {kullanicilar.map((user) => <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
-                <div><b className="text-slate-800">{user.adSoyad}</b><div className="text-xs text-slate-500">{user.email}</div></div>
+              {filtreliKullanicilar.map((account) => <div key={account.id} className="admin-user-row">
+                <div className="admin-user-info"><b>{account.adSoyad}</b><span>{account.email}{account.ogrenciNo ? ` · ${account.ogrenciNo}` : ""}</span></div>
                 <div className="flex items-center gap-2">
-                  <select value={user.rol} onChange={(e) => handleRolDegistir(user, e.target.value)} className="rounded border border-slate-300 px-2 py-1">
+                  <span className={`course-state ${account.aktif ? "enrolled" : "warning"}`}>{account.aktif ? "Etkin" : "Pasif"}</span>
+                  <select value={account.rol} onChange={(e) => handleRolDegistir(account, e.target.value)} disabled={account.id === user?.id} className="rounded border border-slate-300 px-2 py-1" aria-label={`${account.adSoyad} rolü`}>
                     <option value="Ogrenci">Öğrenci</option><option value="Akademisyen">Akademisyen</option><option value="Admin">Yönetici</option>
                   </select>
-                  <button type="button" onClick={() => handleRolDegistir(user, user.rol, !user.aktif)} className="rounded border border-slate-300 px-2 py-1 text-xs">{user.aktif ? "Devre dışı bırak" : "Etkinleştir"}</button>
+                  <button type="button" disabled={account.id === user?.id} onClick={() => handleRolDegistir(account, account.rol, !account.aktif)} className="admin-user-toggle">{account.aktif ? "Devre dışı bırak" : "Etkinleştir"}</button>
                 </div>
               </div>)}
+              {filtreliKullanicilar.length === 0 && <div className="empty-state"><Users size={22} /><strong>Eşleşen hesap bulunamadı</strong><span>Arama veya filtre ölçütlerini değiştirebilirsiniz.</span><button className="course-filter active" type="button" onClick={() => { setKullaniciArama(""); setRolFiltresi("hepsi"); setDurumFiltresi("hepsi"); }}>Filtreleri temizle</button></div>}
             </div>
           </section>
         </div>
@@ -520,6 +744,7 @@ export default function AdminPage() {
                   <th className="py-2.5 px-3">Ders</th>
                   <th className="py-2.5 px-3">Oturum (Elle Düzenlenebilir)</th>
                   <th className="py-2.5 px-3">Salon</th>
+                  <th className="py-2.5 px-3">Akademisyen tercihi</th>
                   <th className="py-2.5 px-3">Öğrenci Sayısı</th>
                 </tr>
               </thead>
@@ -539,6 +764,20 @@ export default function AdminPage() {
                       />
                     </td>
                     <td className="py-2.5 px-3 text-slate-700">{s.salon}</td>
+                    <td className="py-2.5 px-3 text-xs text-slate-600">
+                      {s.lecturerPreference ? (
+                        <div className="grid gap-1">
+                          {s.lecturerPreference.days.length > 0 && <span>Gün: {s.lecturerPreference.days.join(", ")}</span>}
+                          {s.lecturerPreference.sessions.length > 0 && <span>Oturum: {s.lecturerPreference.sessions.join(", ")}</span>}
+                          {s.lecturerPreference.note && <span>Not: {s.lecturerPreference.note}</span>}
+                          {s.lecturerPreference.matched === null
+                            ? <span className="text-slate-400">Yapılandırılmış zaman tercihi yok</span>
+                            : s.lecturerPreference.matched
+                              ? <span className="font-semibold text-emerald-700">Öncelikli tercihle eşleşti</span>
+                              : <span className="font-semibold text-amber-700">Çakışma nedeniyle alternatif saat</span>}
+                        </div>
+                      ) : <span className="text-slate-400">Tercih yok</span>}
+                    </td>
                     <td className="py-2.5 px-3 text-slate-700">{s.ogrenciSayisi}</td>
                   </tr>
                 ))}
@@ -558,7 +797,7 @@ export default function AdminPage() {
       {sekme === "raporlar" && (
         <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-bold text-slate-800 text-base">Salon Doluluk ve Çakışma Raporları[cite: 9, 13]</h2>
+            <h2 className="font-bold text-slate-800 text-base">Salon Doluluk ve Çakışma Raporları</h2>
             <button
               type="button"
               onClick={handleCsvIndir}
@@ -591,7 +830,29 @@ export default function AdminPage() {
           </div>
         </div>
       )}
-    </div>
+
+      {silinecekDers && (
+        <div className="admin-modal-backdrop">
+          <section className="admin-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="course-delete-title" aria-describedby="course-delete-description">
+            <div className="admin-confirm-icon"><Trash2 size={20} /></div>
+            <button type="button" className="admin-confirm-close" onClick={() => setSilinecekDers(null)} aria-label="Silme penceresini kapat" disabled={dersSiliniyor}><X size={17} /></button>
+            <span className="admin-confirm-eyebrow">KATALOG İŞLEMİ</span>
+            <h2 id="course-delete-title">Dersi katalogdan kaldır?</h2>
+            <p id="course-delete-description">Bu işlem geri alınamaz. Dersin mevcut kayıtları ve sınav planı etkilenebilir.</p>
+            <div className="admin-confirm-course">
+              <span>{silinecekDers.kod}</span>
+              <strong>{silinecekDers.ad}</strong>
+              <small>{silinecekDers.akademisyen} · {silinecekDers.kayitliSayisi} kayıtlı öğrenci</small>
+            </div>
+            {silinecekDers.kayitliSayisi > 0 && <div className="admin-confirm-warning"><ShieldCheck size={15} />{silinecekDers.kayitliSayisi} öğrencinin bu ders kaydı silinecek. Devam etmeden önce doğru dersi seçtiğinizi kontrol edin.</div>}
+            <div className="admin-confirm-actions">
+              <button type="button" onClick={() => setSilinecekDers(null)} disabled={dersSiliniyor}>Vazgeç</button>
+              <button type="button" onClick={handleDersSil} disabled={dersSiliniyor}><Trash2 size={14} />{dersSiliniyor ? "Ders siliniyor…" : "Dersi kalıcı sil"}</button>
+            </div>
+          </section>
+        </div>
+      )}
+    </main>
   );
 }
 
