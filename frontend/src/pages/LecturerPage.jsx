@@ -2,40 +2,6 @@ import { useEffect, useState } from "react";
 import { BookOpen, CalendarClock, CheckCircle2, Eye, Users } from "lucide-react";
 import http from "../api/http";
 
-const ORNEK_DERSLER = [
-  {
-    id: 1,
-    kod: "YMH305",
-    ad: "Web Programlama",
-    kontenjan: 35,
-    ogrenciler: [
-      { id: 101, adSoyad: "Ali Yılmaz", ogrenciNo: "240502001" },
-      { id: 102, adSoyad: "Ayşe Kaya", ogrenciNo: "240502002" },
-    ],
-  },
-];
-
-const ORNEK_SINAVLAR = [
-  {
-    id: 1,
-    dersKod: "YMH305",
-    dersAd: "Web Programlama",
-    tarih: "14.01.2027",
-    saat: "09:00 - 10:30",
-    salonlar: "D-101, D-102",
-    gozetmenMi: false,
-  },
-  {
-    id: 2,
-    dersKod: "BLM201",
-    dersAd: "Veri Yapıları",
-    tarih: "16.01.2027",
-    saat: "13:00 - 14:30",
-    salonlar: "B-201",
-    gozetmenMi: true,
-  },
-];
-
 export default function LecturerPage() {
   const [dersler, setDersler] = useState([]);
   const [seciliDersId, setSeciliDersId] = useState(null);
@@ -53,8 +19,8 @@ export default function LecturerPage() {
           http.get("/lecturer/courses"),
           http.get("/lecturer/exams"),
         ]);
-        const dList = Array.isArray(dersRes.data) ? dersRes.data : ORNEK_DERSLER;
-        const sList = Array.isArray(sinavRes.data) ? sinavRes.data : ORNEK_SINAVLAR;
+        const dList = Array.isArray(dersRes.data) ? dersRes.data : [];
+        const sList = Array.isArray(sinavRes.data) ? sinavRes.data : [];
         setDersler(dList);
         setSinavlar(sList);
         if (dList.length > 0) {
@@ -62,10 +28,7 @@ export default function LecturerPage() {
           setTercihDersId(String(dList[0].id));
         }
       } catch {
-        setDersler(ORNEK_DERSLER);
-        setSinavlar(ORNEK_SINAVLAR);
-        setSeciliDersId(ORNEK_DERSLER[0].id);
-        setTercihDersId(String(ORNEK_DERSLER[0].id));
+        setDersler([]); setSinavlar([]); setMesaj("Akademisyen verileri alınamadı. Bağlantıyı kontrol edin.");
       } finally {
         setYukleniyor(false);
       }
@@ -84,16 +47,12 @@ export default function LecturerPage() {
     }
 
     try {
-      await http.post("/lecturer/exam-preference", {
-        courseId: Number(tercihDersId),
-        preference: tercihMetni.trim(),
-      });
-    } catch {
-      // Backend bağlı değilse yerel geri bildirim ver
+      await http.post("/lecturer/exam-preference", { courseId: Number(tercihDersId), preference: tercihMetni.trim() });
+      setMesaj("Sınav tercihiniz kaydedildi."); setTercihMetni("");
+    } catch (err) {
+      setMesaj(err.response?.data?.message || "Tercih kaydedilemedi.");
     }
-
-    setMesaj("Sınav gün/saat tercihiniz kaydedildi (zorunlu çakışma ve kapasite kuralları önceliklidir).");
-    setTercihMetni("");
+    return;
   };
 
   return (
@@ -255,3 +214,5 @@ export default function LecturerPage() {
     </div>
   );
 }
+
+

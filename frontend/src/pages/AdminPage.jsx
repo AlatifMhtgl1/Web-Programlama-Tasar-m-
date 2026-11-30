@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Building2,
   CalendarRange,
@@ -20,12 +20,12 @@ export default function AdminPage() {
   const [dersForm, setDersForm] = useState({
     kod: "",
     ad: "",
-    akademisyenId: 2,
+    akademisyenId: "",
     kontenjan: 35,
     gun: "Pzt",
     baslangic: "09:00",
     bitis: "11:00",
-    derslik: "D-101",
+    derslik: "",
   });
 
   const [derslikForm, setDerslikForm] = useState({
@@ -39,33 +39,29 @@ export default function AdminPage() {
     secimBitis: "2026-12-15",
     sinavBaslangic: "2027-01-10",
     sinavBitis: "2027-01-22",
-    oturumlar: "Pzt 09:00-11:00, Pzt 13:00-15:00, Sal 09:00-11:00",
+    oturumlar: "09:00-12:00;13:00-16:00",
   });
 
   // Excel/CSV yükleme state'leri (FR-3.1 - FR-3.5)
   const [dosya, setDosya] = useState(null);
-  const [yuklemeOzeti, setYuklemeOzeti] = useState({
-    toplam: 120,
-    eklenen: 112,
-    guncellenen: 5,
-    atlanan: 3,
-    hatalar: ["Satır 14: Geçersiz kontenjan değeri (0 veya negatif olamaz).", "Satır 28: Ders kodu boş bırakılamaz."],
-  });
-
-  // Sınav planı state'leri (FR-5.1 - FR-5.8)
+  const [yuklemeOzeti, setYuklemeOzeti] = useState({ toplam: 0, eklenen: 0, guncellenen: 0, atlanan: 0, hatalar: [] });
   const [planDurumu, setPlanDurumu] = useState("Taslak");
-  const [sinavPlani, setSinavPlani] = useState([
-    { id: 1, dersKod: "YMH305", dersAd: "Web Programlama", oturum: "Pzt 09:00-11:00", salon: "D-101", ogrenciSayisi: 32 },
-    { id: 2, dersKod: "BLM201", dersAd: "Veri Yapıları", oturum: "Pzt 13:00-15:00", salon: "D-102", ogrenciSayisi: 28 },
-  ]);
+  const [sinavPlani, setSinavPlani] = useState([]);
   const [yerlesemeyenler, setYerlesemeyenler] = useState([]);
-
-  // Raporlar state'leri (FR-10.1 - FR-10.4)
-  const [raporlar] = useState([
-    { salon: "D-101", kapasite: 40, kullanilan: 32, dolulukYuzde: 80, cakismaSayisi: 0 },
-    { salon: "D-102", kapasite: 35, kullanilan: 28, dolulukYuzde: 80, cakismaSayisi: 1 },
-    { salon: "B-201", kapasite: 50, kullanilan: 20, dolulukYuzde: 40, cakismaSayisi: 0 },
-  ]);
+  const [raporlar, setRaporlar] = useState([]);
+  const [kullanicilar, setKullanicilar] = useState([]);
+  const [salonlar, setSalonlar] = useState([]);
+  useEffect(() => {
+    Promise.all([http.get("/admin/reports"), http.get("/admin/users"), http.get("/admin/rooms")])
+      .then(([reports, users, rooms]) => {
+        setRaporlar(reports.data); setKullanicilar(users.data); setSalonlar(rooms.data);
+        setDersForm((current) => ({ ...current,
+          akademisyenId: current.akademisyenId || String(users.data.find((x) => x.rol === "Akademisyen")?.id || ""),
+          derslik: current.derslik || rooms.data[0]?.ad || ""
+        }));
+      })
+      .catch(() => setHata("Yönetim verileri yüklenemedi. API bağlantısını kontrol edin."));
+  }, []);
 
   const temizleUyari = () => {
     setMesaj("");
@@ -80,9 +76,10 @@ export default function AdminPage() {
       return;
     }
     try {
-      await http.post("/admin/courses", dersForm);
-    } catch {
-      // Backend bağlı değilken önizleme mesajı
+      await http.post("/admin/courses", { ...dersForm, akademisyenId: Number(dersForm.akademisyenId), kontenjan: Number(dersForm.kontenjan) });
+    } catch (err) {
+      setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
+      return;
     }
     setMesaj(`'${dersForm.kod}' ders kaydı işlendi.`);
     setDersForm({ ...dersForm, kod: "", ad: "" });
@@ -97,11 +94,22 @@ export default function AdminPage() {
     }
     try {
       await http.post("/admin/rooms", derslikForm);
-    } catch {
-      // Yerel önizleme
+    } catch (err) {
+      setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
+      return;
     }
     setMesaj(`'${derslikForm.ad}' dersliği (${derslikForm.kapasite} kapasite) kaydedildi.`);
     setDerslikForm({ ad: "", kapasite: 40 });
+    const { data } = await http.get("/admin/rooms");
+    setSalonlar(data);
+    if (!dersForm.derslik && data.length) setDersForm((current) => ({ ...current, derslik: data[0].ad }));
+  };
+
+  const handleRolDegistir = async (user, role, active = user.aktif) => {
+    try {
+      await http.put("/admin/users/" + user.id, { rol: role, aktif: active });
+      const { data } = await http.get("/admin/users"); setKullanicilar(data); setMesaj("Kullanıcı yetkisi güncellendi.");
+    } catch (err) { setHata(err.response?.data?.message || "Kullanıcı güncellenemedi."); }
   };
 
   const handleDonemKaydet = async (e) => {
@@ -109,8 +117,9 @@ export default function AdminPage() {
     temizleUyari();
     try {
       await http.post("/admin/terms", donemForm);
-    } catch {
-      // Yerel önizleme
+    } catch (err) {
+      setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
+      return;
     }
     setMesaj("Dönem, ders seçim penceresi ve sınav oturumları güncellendi.");
   };
@@ -153,8 +162,9 @@ export default function AdminPage() {
       });
       if (data?.summary) setYuklemeOzeti(data.summary);
       setMesaj(`'${dosya.name}' dosyası işlendi.`);
-    } catch {
-      setMesaj(`'${dosya.name}' için doğrulama özeti gösteriliyor (yerel önizleme).`);
+    } catch (err) {
+      setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
+      return;
     }
   };
 
@@ -171,10 +181,9 @@ export default function AdminPage() {
       if (Array.isArray(data?.unplaced)) setYerlesemeyenler(data.unplaced);
       setPlanDurumu("Taslak");
       setMesaj("Sınav planı Taslak olarak üretildi.");
-    } catch {
-      setPlanDurumu("Taslak");
-      setYerlesemeyenler([]);
-      setMesaj("Sınav planı üretildi (0 çakışma, 0 kapasite aşımı - yerel önizleme).");
+    } catch (err) {
+      setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
+      return;
     }
   };
 
@@ -182,32 +191,28 @@ export default function AdminPage() {
     temizleUyari();
     try {
       await http.post("/admin/exams/publish");
-    } catch {
-      // Yerel önizleme
+    } catch (err) {
+      setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
+      return;
     }
     setPlanDurumu("Yayında");
     setMesaj("Sınav planı yayınlandı; öğrenci ve akademisyenlere görünür duruma geçti.");
   };
 
-  const handleElleOturumDegistir = (id, yeniOturum) => {
-    setSinavPlani((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, oturum: yeniOturum } : item))
-    );
-    setMesaj("Oturum değişikliği yapıldı; kaydetmeden önce çakışma ve salon kapasitesi kontrol edilmelidir.");
+  const handleOturumKaydet = async (exam) => {
+    const match = exam.oturum.match(/(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})/);
+    if (!match) { setHata("Tarih biçimi gg.aa.yyyy ss:dd olmalıdır."); return; }
+    try {
+      const starts = new Date(Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1]), Number(match[4]), Number(match[5]))).toISOString();
+      await http.put("/admin/exams/" + exam.id, { baslangic: starts }); setMesaj("Sınav saati güncellendi.");
+    } catch (err) { setHata(err.response?.data?.message || "Sınav saati güncellenemedi."); }
   };
 
-  const handleCsvIndir = () => {
-    const satirlar = [
-      "Salon,Kapasite,Kullanilan,DolulukYuzde,CakismaSayisi",
-      ...raporlar.map((r) => `${r.salon},${r.kapasite},${r.kullanilan},${r.dolulukYuzde},${r.cakismaSayisi}`),
-    ];
-    const blob = new Blob([satirlar.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "salon-doluluk-ve-cakisma-raporu.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleCsvIndir = async () => {
+    try {
+      const { data } = await http.get("/admin/reports/export", { responseType: "blob" });
+      const link = document.createElement("a"); link.href = URL.createObjectURL(data); link.download = "salon-raporu.csv"; link.click(); URL.revokeObjectURL(link.href);
+    } catch { setHata("Rapor indirilemedi."); }
   };
 
   return (
@@ -327,6 +332,16 @@ export default function AdminPage() {
                 className="border border-slate-300 rounded-lg px-2 py-2"
               />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select value={dersForm.akademisyenId} onChange={(e) => setDersForm({ ...dersForm, akademisyenId: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2">
+                <option value="">Akademisyen seçin</option>
+                {kullanicilar.filter((x) => x.rol === "Akademisyen" && x.aktif).map((x) => <option key={x.id} value={x.id}>{x.adSoyad}</option>)}
+              </select>
+              <select value={dersForm.derslik} onChange={(e) => setDersForm({ ...dersForm, derslik: e.target.value })} className="border border-slate-300 rounded-lg px-3 py-2">
+                <option value="">Derslik seçin</option>
+                {salonlar.map((x) => <option key={x.id} value={x.ad}>{x.ad} · {x.kapasite} kişi</option>)}
+              </select>
+            </div>
             <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
               Dersi Kaydet
             </button>
@@ -393,6 +408,21 @@ export default function AdminPage() {
               Dönem Ayarlarını Kaydet
             </button>
           </form>
+          <section className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+            <h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2>
+            <p className="text-xs text-slate-500">Öğrenci kayıtlarından akademisyen hesabı açabilir, devre dışı hesapları yeniden etkinleştirebilirsiniz.</p>
+            <div className="divide-y divide-slate-100">
+              {kullanicilar.map((user) => <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
+                <div><b className="text-slate-800">{user.adSoyad}</b><div className="text-xs text-slate-500">{user.email}</div></div>
+                <div className="flex items-center gap-2">
+                  <select value={user.rol} onChange={(e) => handleRolDegistir(user, e.target.value)} className="rounded border border-slate-300 px-2 py-1">
+                    <option value="Ogrenci">Öğrenci</option><option value="Akademisyen">Akademisyen</option><option value="Admin">Yönetici</option>
+                  </select>
+                  <button type="button" onClick={() => handleRolDegistir(user, user.rol, !user.aktif)} className="rounded border border-slate-300 px-2 py-1 text-xs">{user.aktif ? "Devre dışı bırak" : "Etkinleştir"}</button>
+                </div>
+              </div>)}
+            </div>
+          </section>
         </div>
       )}
 
@@ -503,7 +533,8 @@ export default function AdminPage() {
                       <input
                         type="text"
                         value={s.oturum}
-                        onChange={(e) => handleElleOturumDegistir(s.id, e.target.value)}
+                        onChange={(e) => setSinavPlani((prev) => prev.map((item) => item.id === s.id ? { ...item, oturum: e.target.value } : item))}
+                        onBlur={() => handleOturumKaydet(s)}
                         className="border border-slate-300 rounded px-2.5 py-1 text-xs"
                       />
                     </td>
@@ -563,3 +594,5 @@ export default function AdminPage() {
     </div>
   );
 }
+
+
