@@ -1,6 +1,30 @@
-bin/
-obj/
+# Secrets and local environment
+.env
+**/.env
+!**/.env.example
+**/secrets.json
+**/appsettings.Local.json
+**/.local-jwt-key
+**/.data-protection/
+
+# Build outputs
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/coverage/
+**/TestResults/
+
+# Local databases and logs
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.log
+
+# Local SDK and generated files
+tools/dotnet/
 .vs/
-.vscode/
-*.user
-Backend/appsettings.Development.json
+.idea/
+Thumbs.db
+Desktop.ini
+.dotnet-home/
