@@ -1,104 +1,310 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.VisualBasic.FileIO;
+using ClosedXML.Excel;
 using backend.Data;
 using backend.Models;
+using backend.Services;
 
 namespace backend.Controllers;
 
-[ApiController]
-[Route("api/[controller]")]
-[Authorize(Roles = "Admin")]
-public class AdminController : ControllerBase
+[ApiController, Route("api/[controller]"), Authorize(Roles = "Admin")]
+public class AdminController(AppDbContext db, ExamPlanningService planner, EnrollmentService enrollmentService) : ControllerBase
 {
-    private readonly AppDbContext _db;
-
-    public AdminController(AppDbContext db)
-    {
-        _db = db;
-    }
-
     public record CreateCourseRequest(string Kod, string Ad, int AkademisyenId, int Kontenjan, string Gun, string Baslangic, string Bitis, string Derslik);
     public record CreateRoomRequest(string Ad, int Kapasite);
+    public record TermRequest(string Ad, DateTime SecimBaslangic, DateTime SecimBitis, DateTime SinavBaslangic, DateTime SinavBitis, string Oturumlar, int SinavSuresiDakika = 90);
+    public record ExamChangeRequest(DateTime Baslangic);
+    public record UserUpdateRequest(string Rol, bool Aktif);
+
+    [HttpGet("overview")]
+    public async Task<IActionResult> Overview(CancellationToken ct) => Ok(new
+    {
+        courses = await db.Courses.CountAsync(ct),
+        students = await db.Users.CountAsync(x => x.Rol == "Ogrenci" && x.Aktif, ct),
+        lecturers = await db.Users.CountAsync(x => x.Rol == "Akademisyen" && x.Aktif, ct),
+        rooms = await db.Rooms.CountAsync(ct),
+        enrollments = await db.Enrollments.CountAsync(ct),
+        publishedExams = await db.ExamSessions.CountAsync(x => x.Durum == "Yayında", ct)
+    });
+
+    [HttpGet("courses")]
+    public async Task<IActionResult> Courses(CancellationToken ct) => Ok(await db.Courses.AsNoTracking().Include(x => x.Akademisyen).Include(x => x.Saatler).ThenInclude(x => x.Room)
+        .Select(x => new { x.Id, x.Kod, x.Ad, x.Kontenjan, akademisyenId = x.AkademisyenId, akademisyen = x.Akademisyen!.AdSoyad, saatler = x.Saatler.Select(s => new { s.Gun, s.Baslangic, s.Bitis, derslik = s.Room!.Ad }) }).ToListAsync(ct));
+
+    [HttpGet("rooms")]
+    public async Task<IActionResult> Rooms(CancellationToken ct) => Ok(await db.Rooms.AsNoTracking().OrderBy(x => x.Ad).Select(x => new { x.Id, x.Ad, x.Kapasite }).ToListAsync(ct));
+
+    [HttpGet("users")]
+    public async Task<IActionResult> Users(CancellationToken ct) => Ok(await db.Users.AsNoTracking().OrderBy(x => x.AdSoyad).Select(x => new { x.Id, x.AdSoyad, x.Email, x.Rol, x.OgrenciNo, x.Aktif }).ToListAsync(ct));
 
     [HttpPost("courses")]
-    public async Task<IActionResult> CreateCourse([FromBody] CreateCourseRequest req)
+    public async Task<IActionResult> CreateCourse(CreateCourseRequest request, CancellationToken ct)
     {
-        var course = new Course
-        {
-            Kod = req.Kod.Trim(),
-            Ad = req.Ad.Trim(),
-            AkademisyenId = req.AkademisyenId,
-            Kontenjan = req.Kontenjan,
-            Saatler = new List<CourseSchedule>
-            {
-                new() { Gun = req.Gun, Baslangic = req.Baslangic, Bitis = req.Bitis, Derslik = req.Derslik }
-            }
-        };
-        _db.Courses.Add(course);
-        await _db.SaveChangesAsync();
-        return Ok(course);
+        if (string.IsNullOrWhiteSpace(request.Kod) || request.Kod.Trim().Length > 20 || string.IsNullOrWhiteSpace(request.Ad) ||
+            request.Ad.Trim().Length > 160 || request.Kontenjan is < 1 or > 5000 || !ScheduleRules.TryReadTime(request.Baslangic, out var start) ||
+            !ScheduleRules.TryReadTime(request.Bitis, out var end) || start >= end || string.IsNullOrWhiteSpace(ScheduleRules.NormalizeDay(request.Gun)))
+            return BadRequest(new { message = "Ders ve haftalık saat bilgileri geçersiz." });
+        if (!await db.Users.AnyAsync(x => x.Id == request.AkademisyenId && x.Rol == "Akademisyen" && x.Aktif, ct))
+            return BadRequest(new { message = "Etkin akademisyen seçilmelidir." });
+        var room = await db.Rooms.FirstOrDefaultAsync(x => x.Ad == request.Derslik.Trim(), ct);
+        if (room is null) return BadRequest(new { message = "Önce seçilen dersliği ekleyin." });
+        var course = new Course { Kod = request.Kod.Trim().ToUpperInvariant(), Ad = request.Ad.Trim(), Kontenjan = request.Kontenjan,
+            AkademisyenId = request.AkademisyenId,
+            Saatler = [new CourseSchedule { Gun = ScheduleRules.NormalizeDay(request.Gun), Baslangic = start.ToString("HH:mm"), Bitis = end.ToString("HH:mm"), RoomId = room.Id }] };
+        db.Courses.Add(course);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException) { return Conflict(new { message = "Bu ders kodu zaten kayıtlı." }); }
+        return Ok(new { course.Id, course.Kod, course.Ad });
+    }
+
+    [HttpPut("courses/{id:int}")]
+    public async Task<IActionResult> UpdateCourse(int id, CreateCourseRequest request, CancellationToken ct)
+    {
+        var course = await db.Courses.Include(x => x.Saatler).FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (course is null) return NotFound(new { message = "Ders bulunamadı." });
+        if (!ScheduleRules.TryReadTime(request.Baslangic, out var start) || !ScheduleRules.TryReadTime(request.Bitis, out var end) || start >= end)
+            return BadRequest(new { message = "Ders saati geçersiz." });
+        var room = await db.Rooms.FirstOrDefaultAsync(x => x.Ad == request.Derslik.Trim(), ct);
+        if (room is null || !await db.Users.AnyAsync(x => x.Id == request.AkademisyenId && x.Rol == "Akademisyen" && x.Aktif, ct))
+            return BadRequest(new { message = "Derslik veya akademisyen bulunamadı." });
+        course.Kod = request.Kod.Trim().ToUpperInvariant(); course.Ad = request.Ad.Trim(); course.Kontenjan = request.Kontenjan; course.AkademisyenId = request.AkademisyenId;
+        var slot = course.Saatler.FirstOrDefault();
+        if (slot is null) course.Saatler.Add(new CourseSchedule { Gun = ScheduleRules.NormalizeDay(request.Gun), Baslangic = start.ToString("HH:mm"), Bitis = end.ToString("HH:mm"), RoomId = room.Id });
+        else { slot.Gun = ScheduleRules.NormalizeDay(request.Gun); slot.Baslangic = start.ToString("HH:mm"); slot.Bitis = end.ToString("HH:mm"); slot.RoomId = room.Id; }
+        await db.SaveChangesAsync(ct);
+        return Ok(new { message = "Ders güncellendi." });
+    }
+
+    [HttpDelete("courses/{id:int}")]
+    public async Task<IActionResult> DeleteCourse(int id, CancellationToken ct)
+    {
+        var course = await db.Courses.FindAsync([id], ct);
+        if (course is null) return NotFound();
+        db.Courses.Remove(course);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     [HttpPost("rooms")]
-    public async Task<IActionResult> CreateRoom([FromBody] CreateRoomRequest req)
+    public async Task<IActionResult> CreateRoom(CreateRoomRequest request, CancellationToken ct)
     {
-        var room = new Room { Ad = req.Ad.Trim(), Kapasite = req.Kapasite };
-        _db.Rooms.Add(room);
-        await _db.SaveChangesAsync();
-        return Ok(room);
+        if (string.IsNullOrWhiteSpace(request.Ad) || request.Ad.Trim().Length > 80 || request.Kapasite is < 1 or > 2000)
+            return BadRequest(new { message = "Salon adı ve kapasitesi geçerli olmalıdır." });
+        var room = new Room { Ad = request.Ad.Trim(), Kapasite = request.Kapasite };
+        db.Rooms.Add(room);
+        try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { return Conflict(new { message = "Bu salon adı zaten kayıtlı." }); }
+        return Ok(new { room.Id, room.Ad, room.Kapasite });
+    }
+
+    [HttpDelete("rooms/{id:int}")]
+    public async Task<IActionResult> DeleteRoom(int id, CancellationToken ct)
+    {
+        var room = await db.Rooms.FindAsync([id], ct);
+        if (room is null) return NotFound();
+        db.Rooms.Remove(room);
+        try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { return Conflict(new { message = "Ders veya sınavlarda kullanılan salon silinemez." }); }
+        return NoContent();
+    }
+
+    [HttpPost("terms")]
+    public async Task<IActionResult> SaveTerm(TermRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Ad) || request.SecimBitis < request.SecimBaslangic ||
+            request.SinavBitis.Date < request.SinavBaslangic.Date || request.SinavSuresiDakika is < 30 or > 240)
+            return BadRequest(new { message = "Dönem tarihleri veya sınav süresi geçersiz." });
+        var times = ParseSessions(request.Oturumlar);
+        if (times.Count == 0) return BadRequest(new { message = "Oturumları 09:00-12:00;13:00-16:00 biçiminde girin." });
+        var term = await db.TermSettings.FirstOrDefaultAsync(ct);
+        if (term is null) { term = new TermSettings(); db.TermSettings.Add(term); }
+        term.Ad = request.Ad.Trim(); term.SecimBaslangic = request.SecimBaslangic.Date; term.SecimBitis = request.SecimBitis.Date;
+        term.SinavBaslangic = request.SinavBaslangic.Date; term.SinavBitis = request.SinavBitis.Date;
+        term.OturumSaatleri = string.Join(';', times); term.SinavSuresiDakika = request.SinavSuresiDakika;
+        await db.SaveChangesAsync(ct);
+        return Ok(new { message = "Dönem ayarları kaydedildi." });
+    }
+
+    [HttpPost("imports")]
+    [RequestSizeLimit(5 * 1024 * 1024)]
+    public async Task<IActionResult> Import(IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0 || file.Length > 5 * 1024 * 1024)
+            return BadRequest(new { message = "Boş olmayan, en fazla 5 MB dosya yükleyin." });
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (extension is not (".csv" or ".xlsx")) return BadRequest(new { message = "Yalnızca CSV veya XLSX dosyası kabul edilir." });
+        var rows = new List<string[]>();
+        if (extension == ".xlsx")
+        {
+            using var stream = file.OpenReadStream();
+            using var workbook = new XLWorkbook(stream);
+            foreach (var row in workbook.Worksheet(1).RowsUsed()) rows.Add(row.CellsUsed().Select(c => c.GetString().Trim()).ToArray());
+        }
+        else
+        {
+            using var stream = file.OpenReadStream();
+            using var reader = new StreamReader(stream, Encoding.UTF8, true);
+            using var parser = new TextFieldParser(reader) { TextFieldType = FieldType.Delimited, HasFieldsEnclosedInQuotes = true };
+            parser.SetDelimiters(",");
+            while (!parser.EndOfData) rows.Add(parser.ReadFields()?.Select(x => x.Trim()).ToArray() ?? []);
+        }
+        if (rows.Count < 2) return BadRequest(new { message = "Başlık satırı ve en az bir veri satırı gerekli." });
+        var headers = rows[0].Select(NormalizeHeader).ToArray();
+        var errors = new List<string>(); var inserted = 0; var updated = 0; var skipped = 0;
+        for (var i = 1; i < rows.Count; i++)
+        {
+            var cells = rows[i];
+            string Value(string key) { var index = Array.IndexOf(headers, key); return index >= 0 && index < cells.Length ? cells[index].Trim() : ""; }
+            try
+            {
+                var email = Value("email").ToLowerInvariant();
+                if (headers.Contains("adsoyad") && headers.Contains("email"))
+                {
+                    if (!new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email) || Value("adsoyad").Length == 0) throw new FormatException("Email ve AdSoyad geçerli olmalıdır.");
+                    var user = await db.Users.FirstOrDefaultAsync(x => x.Email == email, ct);
+                    if (user is null) {
+                        var password = Value("sifre");
+                        if (password.Length < 10) throw new FormatException("Yeni öğrenci için Sifre sütununda en az 10 karakterli geçici şifre girin.");
+                        user = new User { Email = email, AdSoyad = Value("adsoyad"), Rol = "Ogrenci", Aktif = true, OgrenciNo = Value("ogrencino") };
+                        user.PasswordHash = new Microsoft.AspNetCore.Identity.PasswordHasher<User>().HashPassword(user, password);
+                        db.Users.Add(user); inserted++;
+                    }
+                    else { user.AdSoyad = Value("adsoyad"); user.OgrenciNo = Value("ogrencino"); updated++; }
+                    await db.SaveChangesAsync(ct);
+                }
+                else if (headers.Contains("derskodu") && headers.Contains("email"))
+                {
+                    var user = await db.Users.FirstOrDefaultAsync(x => x.Email == email && x.Rol == "Ogrenci", ct);
+                    var courseCode = Value("derskodu").ToUpperInvariant();
+                    var course = await db.Courses.FirstOrDefaultAsync(x => x.Kod == courseCode, ct);
+                    if (user is null || course is null) throw new FormatException("Öğrenci e-postası veya ders kodu bulunamadı.");
+                    if (!await db.Enrollments.AnyAsync(x => x.StudentId == user.Id && x.CourseId == course.Id, ct))
+                    {
+                        var result = await enrollmentService.EnrollAsync(user.Id, course.Id, ct);
+                        if (!result.Success) throw new FormatException(result.Message);
+                        inserted++;
+                    }
+                    else skipped++;
+                }
+                else if (headers.Contains("kod") && headers.Contains("ad") && headers.Contains("kontenjan") &&
+                         headers.Contains("akademisyeneemail") && headers.Contains("gun") && headers.Contains("baslangic") &&
+                         headers.Contains("bitis") && headers.Contains("derslik"))
+                {
+                    if (!int.TryParse(Value("kontenjan"), out var capacity) || capacity < 1) throw new FormatException("Kontenjan 1 veya daha büyük sayı olmalıdır.");
+                    var importedCode = Value("kod").ToUpperInvariant();
+                    var lecturerEmail = Value("akademisyeneemail").ToLowerInvariant();
+                    var roomName = Value("derslik");
+                    var lecturer = await db.Users.FirstOrDefaultAsync(x => x.Email == lecturerEmail && x.Rol == "Akademisyen" && x.Aktif, ct);
+                    var room = await db.Rooms.FirstOrDefaultAsync(x => x.Ad == roomName, ct);
+                    if (lecturer is null || room is null || !ScheduleRules.TryReadTime(Value("baslangic"), out var start) ||
+                        !ScheduleRules.TryReadTime(Value("bitis"), out var end) || start >= end || string.IsNullOrWhiteSpace(ScheduleRules.NormalizeDay(Value("gun"))))
+                        throw new FormatException("Akademisyen, salon veya haftalık saat bilgisi geçersiz.");
+                    var course = await db.Courses.Include(x => x.Saatler).FirstOrDefaultAsync(x => x.Kod == importedCode, ct);
+                    if (course is null) { course = new Course { Kod = importedCode, Ad = Value("ad"), Kontenjan = capacity, AkademisyenId = lecturer.Id }; db.Courses.Add(course); inserted++; }
+                    else { course.Ad = Value("ad"); course.Kontenjan = capacity; course.AkademisyenId = lecturer.Id; updated++; }
+                    var slot = course.Saatler.FirstOrDefault();
+                    if (slot is null) course.Saatler.Add(new CourseSchedule { Gun = ScheduleRules.NormalizeDay(Value("gun")), Baslangic = start.ToString("HH:mm"), Bitis = end.ToString("HH:mm"), RoomId = room.Id });
+                    else { slot.Gun = ScheduleRules.NormalizeDay(Value("gun")); slot.Baslangic = start.ToString("HH:mm"); slot.Bitis = end.ToString("HH:mm"); slot.RoomId = room.Id; }
+                    await db.SaveChangesAsync(ct);
+                }
+                else throw new FormatException("Başlıklar: Email,AdSoyad,OgrenciNo veya Email,DersKodu olmalıdır.");
+            }
+            catch (Exception ex) when (ex is FormatException or DbUpdateException)
+            { skipped++; errors.Add($"Satır {i + 1}: {ex.Message}"); }
+        }
+        return Ok(new { summary = new { toplam = rows.Count - 1, eklenen = inserted, guncellenen = updated, atlanan = skipped, hatalar = errors } });
     }
 
     [HttpPost("exams/generate")]
-    public async Task<IActionResult> GenerateExams()
+    public async Task<IActionResult> GenerateExams(CancellationToken ct)
     {
-        var mevcutTaslaklar = await _db.ExamSessions.Where(e => e.Durum == "Taslak").ToListAsync();
-        _db.ExamSessions.RemoveRange(mevcutTaslaklar);
-
-        var dersler = await _db.Courses.Include(c => c.Kayitlar).ToListAsync();
-        var salonlar = await _db.Rooms.ToListAsync();
-        var oturumlar = new[] { "Pzt 09:00-11:00", "Pzt 13:00-15:00", "Sal 09:00-11:00", "Car 09:00-11:00" };
-
-        var uretilen = new List<ExamSession>();
-        for (int i = 0; i < dersler.Count; i++)
-        {
-            var d = dersler[i];
-            var salon = salonlar.Count > 0 ? salonlar[i % salonlar.Count].Ad : "D-101";
-            var session = new ExamSession
-            {
-                CourseId = d.Id,
-                Tarih = "14.01.2027",
-                Saat = "09:00 - 10:30",
-                Oturum = oturumlar[i % oturumlar.Length],
-                Salon = salon,
-                Durum = "Taslak"
-            };
-            _db.ExamSessions.Add(session);
-            uretilen.Add(session);
-        }
-
-        await _db.SaveChangesAsync();
-        return Ok(new
-        {
-            exams = uretilen.Select((e, idx) => new
-            {
-                e.Id,
-                dersKod = dersler[idx].Kod,
-                dersAd = dersler[idx].Ad,
-                e.Oturum,
-                e.Salon,
-                ogrenciSayisi = dersler[idx].Kayitlar.Count
-            }),
-            unplaced = Array.Empty<string>()
-        });
+        try { return Ok(await planner.GenerateAsync(ct)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
     }
 
     [HttpPost("exams/publish")]
-    public async Task<IActionResult> PublishExams()
+    public async Task<IActionResult> PublishExams(CancellationToken ct)
     {
-        var tumSinavlar = await _db.ExamSessions.ToListAsync();
-        foreach (var s in tumSinavlar) s.Durum = "Yayında";
-        await _db.SaveChangesAsync();
-        return Ok(new { message = "Sınav planı yayınlandı." });
+        var result = await planner.PublishAsync(ct);
+        return result.Success ? Ok(new { message = result.Message }) : Conflict(new { message = result.Message });
     }
+
+    [HttpPut("exams/{id:int}")]
+    public async Task<IActionResult> ChangeExam(int id, ExamChangeRequest request, CancellationToken ct)
+    {
+        var exam = await db.ExamSessions.Include(x => x.Koltuklar).FirstOrDefaultAsync(x => x.Id == id && x.Durum == "Taslak", ct);
+        if (exam is null) return NotFound(new { message = "Düzenlenebilir taslak sınav bulunamadı." });
+        if (request.Baslangic.Kind == DateTimeKind.Unspecified) request = request with { Baslangic = DateTime.SpecifyKind(request.Baslangic, DateTimeKind.Utc) };
+        var term = await db.TermSettings.FirstAsync(ct);
+        if (!planner.IsAllowedStart(term, request.Baslangic))
+            return BadRequest(new { message = "Sınav başlangıcı tanımlı tarih aralığındaki oturumlardan biri olmalıdır." });
+        var end = request.Baslangic.AddMinutes(term.SinavSuresiDakika);
+        var ids = exam.Koltuklar.Select(x => x.StudentId).ToArray();
+        var other = await db.ExamSeats.Include(x => x.ExamSession).Where(x => x.ExamSessionId != id && x.ExamSession!.Durum != "Taslak")
+            .Select(x => new { x.StudentId, x.RoomId, x.ExamSession!.Baslangic, x.ExamSession.Bitis }).ToListAsync(ct);
+        var collision = await db.ExamSeats.Include(x => x.ExamSession).Where(x => x.ExamSessionId != id && x.ExamSession!.Durum == "Taslak")
+            .Select(x => new { x.StudentId, x.RoomId, x.ExamSession!.Baslangic, x.ExamSession.Bitis }).ToListAsync(ct);
+        if (ids.Any(student => other.Concat(collision).Any(x => x.StudentId == student && ScheduleRules.DateTimesOverlap(request.Baslangic, end, x.Baslangic, x.Bitis))))
+            return Conflict(new { message = "Bu saat en az bir öğrenci için başka sınavla çakışıyor." });
+        if (exam.Koltuklar.Any(seat => other.Concat(collision).Any(x => x.RoomId == seat.RoomId && ScheduleRules.DateTimesOverlap(request.Baslangic, end, x.Baslangic, x.Bitis))))
+            return Conflict(new { message = "Bu saatte sınav salonlarından biri başka sınavda kullanılıyor." });
+        exam.Baslangic = request.Baslangic; exam.Bitis = end;
+        await db.SaveChangesAsync(ct);
+        return Ok(new { message = "Sınav saati kurallara uygun olarak güncellendi." });
+    }
+
+    [HttpPut("users/{id:int}")]
+    public async Task<IActionResult> UpdateUser(int id, UserUpdateRequest request, CancellationToken ct)
+    {
+        if (request.Rol is not ("Admin" or "Akademisyen" or "Ogrenci")) return BadRequest(new { message = "Rol geçersiz." });
+        if (id == int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) && (!request.Aktif || request.Rol != "Admin"))
+            return BadRequest(new { message = "Kendi etkin yönetici hesabınızı devre dışı bırakamaz veya rolünü değiştiremezsiniz." });
+        var user = await db.Users.FindAsync([id], ct);
+        if (user is null) return NotFound();
+        if (user.Rol == "Admin" && user.Aktif && (request.Rol != "Admin" || !request.Aktif) &&
+            await db.Users.CountAsync(x => x.Rol == "Admin" && x.Aktif, ct) <= 1)
+            return BadRequest(new { message = "Sistemde en az bir etkin yönetici hesabı kalmalıdır." });
+        user.Rol = request.Rol; user.Aktif = request.Aktif;
+        await db.SaveChangesAsync(ct);
+        return Ok(new { message = "Kullanıcı güncellendi." });
+    }
+
+    [HttpGet("reports")]
+    public async Task<IActionResult> Reports(CancellationToken ct)
+    {
+        var seats = await db.ExamSeats.AsNoTracking().Include(x => x.Room).Include(x => x.ExamSession)
+            .Where(x => x.ExamSession!.Durum == "Taslak" || x.ExamSession!.Durum == "Yayında").ToListAsync(ct);
+        var rooms = await db.Rooms.AsNoTracking().ToListAsync(ct);
+        return Ok(rooms.Select(room => {
+            var roomSessions = seats.Where(x => x.RoomId == room.Id).GroupBy(x => x.ExamSessionId)
+                .Select(group => new { Start = group.First().ExamSession!.Baslangic, End = group.First().ExamSession!.Bitis, Count = group.Select(x => x.StudentId).Distinct().Count() }).ToList();
+            var peak = roomSessions.Count == 0 ? 0 : roomSessions.Max(x => x.Count);
+            var conflicts = 0;
+            for (var i = 0; i < roomSessions.Count; i++)
+            for (var j = i + 1; j < roomSessions.Count; j++)
+                if (ScheduleRules.DateTimesOverlap(roomSessions[i].Start, roomSessions[i].End, roomSessions[j].Start, roomSessions[j].End)) conflicts++;
+            return new { salon = room.Ad, kapasite = room.Kapasite, kullanilan = peak,
+                dolulukYuzde = room.Kapasite == 0 ? 0 : (int)Math.Round((double)peak / room.Kapasite * 100), cakismaSayisi = conflicts };
+        }));
+    }
+
+    [HttpGet("reports/export")]
+    public async Task<IActionResult> ExportReports(CancellationToken ct)
+    {
+        var reports = await Reports(ct) as OkObjectResult;
+        var rows = (IEnumerable<dynamic>)reports!.Value!;
+        var text = new StringBuilder("Salon,Kapasite,Kullanilan,Doluluk Yuzdesi,Cakisma Sayisi\r\n");
+        foreach (var row in rows) text.AppendLine($"{row.salon},{row.kapasite},{row.kullanilan},{row.dolulukYuzde},{row.cakismaSayisi}");
+        return File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(text.ToString())).ToArray(), "text/csv", "salon-raporu.csv");
+    }
+
+    private static List<string> ParseSessions(string text) => text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+        .Select(value => value.Contains(' ') ? value[(value.IndexOf(' ') + 1)..] : value)
+        .Where(value => { var p = value.Split('-', 2, StringSplitOptions.TrimEntries); return p.Length == 2 && TimeOnly.TryParse(p[0], out var a) && TimeOnly.TryParse(p[1], out var b) && a < b; }).ToList();
+
+    private static string NormalizeHeader(string value) => new(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 }
+
