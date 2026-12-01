@@ -10,7 +10,6 @@ import {
   GraduationCap,
   LayoutDashboard,
   ShieldCheck,
-  Sparkles,
   UsersRound,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -79,7 +78,7 @@ export default function LandingPage() {
         <div className="landing-orb landing-orb-two" />
         <div className="landing-hero-inner">
           <div className="landing-hero-copy">
-            <div className="landing-kicker"><Sparkles size={14} /> AKADEMİK YAŞAMIN YENİ AKIŞI</div>
+            <div className="landing-kicker">AKADEMİK YAŞAMIN YENİ AKIŞI</div>
             <h1>Dönemini planla.<br /><span>Kampüste yolunu bul.</span></h1>
             <p>Ders seçimi, haftalık program ve sınav bilgileri; öğrenci, akademisyen ve yöneticiler için tek bir akışta.</p>
             <div className="landing-actions">
@@ -157,7 +156,6 @@ export default function LandingPage() {
       </section>
 
       <section className="landing-final-cta">
-        <div className="cta-spark"><Sparkles size={20} /></div>
         <div><span className="landing-kicker landing-kicker-blue">KAMPÜS AKIŞIN BAŞLASIN</span><h2>Bir sonraki adımın belli.</h2><p>Hesabına giriş yap ve akademik dönemini tek yerden yönet.</p></div>
         <Link className="landing-primary" to="/login">Giriş yap <ArrowRight size={18} /></Link>
       </section>

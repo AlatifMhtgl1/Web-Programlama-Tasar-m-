@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, CalendarDays, CheckCircle2, ClipboardList, Clock3, MapPin, Sparkles } from "lucide-react";
+import { ArrowDownToLine, CalendarDays, CheckCircle2, ClipboardList, Clock3, MapPin } from "lucide-react";
 import http from "../api/http";
 
 function examDate(exam) {
@@ -46,7 +46,7 @@ export default function StudentExamsPage({ user }) {
   return (
     <main className="dashboard-page student-dashboard">
       <header className="dashboard-hero student-hero">
-        <div className="dashboard-hero-copy"><div className="dashboard-eyebrow"><Sparkles size={13} /> SINAV MERKEZİ</div><h1>Hazırlığın planlı,<br />takvimin yanında.</h1><p>{firstName}, yayınlanan sınavlarını, salonunu ve sıra numaranı tek ekranda takip et.</p></div>
+        <div className="dashboard-hero-copy"><div className="dashboard-eyebrow">SINAV MERKEZİ</div><h1>Hazırlığın planlı,<br />takvimin yanında.</h1><p>{firstName}, yayınlanan sınavlarını, salonunu ve sıra numaranı tek ekranda takip et.</p></div>
         <aside className="dashboard-hero-side"><small>YAYINLANAN PROGRAM</small><strong>{sinavlar.length} sınav oturumu</strong><span>{nextExam ? `${nextExam.dersKod} sınavına ${daysRemaining === 0 ? "bugün" : `${daysRemaining} gün`} kaldı.` : "Yeni program yayınlandığında burada göreceksin."}</span><div style={{ marginTop: 13 }}><span className="dashboard-status">Sınav takvimi hazır</span></div></aside>
       </header>
 
