@@ -8,11 +8,11 @@ import {
   BookOpen,
   CalendarDays,
   ClipboardList,
+  AlertTriangle,
   Pencil,
   Play,
   RefreshCw,
   Search,
-  Sparkles,
   ShieldCheck,
   Trash2,
   Upload,
@@ -392,7 +392,7 @@ export default function AdminPage({ user }) {
     <main className="dashboard-page admin-dashboard">
       <header className="dashboard-hero admin-hero">
         <div className="dashboard-hero-copy">
-          <div className="dashboard-eyebrow"><Sparkles size={13} /> KAMPÜS OPERASYON MERKEZİ</div>
+          <div className="dashboard-eyebrow">KAMPÜS OPERASYON MERKEZİ</div>
           <h1>Merhaba, {firstName}.<br />Kampüsünüz tek merkezde.</h1>
           <p>Dönem akışını yönetin, verileri içe aktarın ve sınav programını güvenle planlayın.</p>
         </div>
@@ -551,7 +551,7 @@ export default function AdminPage({ user }) {
             <div className="admin-course-insights" aria-label="Ders kataloğu özeti">
               <article><span className="admin-insight-icon"><BookOpen size={16} /></span><div><small>Aktif katalog</small><strong>{dersler.length} ders</strong></div></article>
               <article><span className="admin-insight-icon open"><Users size={16} /></span><div><small>Boş kontenjan</small><strong>{dersYonetimOzeti.bosYer} yer</strong></div></article>
-              <article><span className="admin-insight-icon warning"><Sparkles size={16} /></span><div><small>Dolmak üzere</small><strong>{dersYonetimOzeti.dolmakUzere} ders</strong></div></article>
+              <article><span className="admin-insight-icon warning"><AlertTriangle size={16} /></span><div><small>Dolmak üzere</small><strong>{dersYonetimOzeti.dolmakUzere} ders</strong></div></article>
               <article className="admin-overall-fill"><div><small>Genel doluluk</small><strong>%{dersYonetimOzeti.doluluk}</strong></div><span>{dersYonetimOzeti.toplamKapasite} toplam kapasite</span></article>
             </div>
             {dersler.length > 0 && <div className="admin-course-toolbar">

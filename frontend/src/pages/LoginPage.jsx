@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, ArrowLeft, ArrowRight, BookOpenCheck, Eye, EyeOff, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, BookOpenCheck, Eye, EyeOff } from "lucide-react";
 import http from "../api/http";
 
 export default function LoginPage({ onLogin }) {
@@ -54,7 +54,7 @@ export default function LoginPage({ onLogin }) {
       <section className="login-hero">
         <div className="brand-mark"><BookOpenCheck size={22} /><span>Kampüs<span className="brand-light">Akış</span></span></div>
         <div className="hero-copy">
-          <div className="eyebrow"><Sparkles size={14} /> AKADEMİK YAŞAM TEK YERDE</div>
+          <div className="eyebrow">AKADEMİK YAŞAM TEK YERDE</div>
           <h1>Dönemini planla.<br /><span>Geleceğine odaklan.</span></h1>
           <p>Ders seçimi, haftalık program ve sınav yerleşimin. Hepsi anlaşılır, güncel ve tek bir panelde.</p>
           <div className="hero-points">

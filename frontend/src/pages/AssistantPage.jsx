@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, BookOpen, CalendarDays, Check, Clipboard, GraduationCap, Send, ShieldCheck, Sparkles, UserRound } from "lucide-react";
+import { Bot, BookOpen, CalendarDays, Check, Clipboard, GraduationCap, Send, ShieldCheck, UserRound } from "lucide-react";
 import http from "../api/http";
 import "../assistant.css";
 
@@ -159,7 +159,7 @@ export default function AssistantPage({ user }) {
           <div className="assistant-title-wrap">
             <span className="assistant-brand-orb"><Bot size={23} /></span>
             <div>
-              <span className="assistant-eyebrow"><Sparkles size={12} /> KAMPÜSAKIŞ ASİSTANI</span>
+              <span className="assistant-eyebrow">KAMPÜSAKIŞ ASİSTANI</span>
               <h1>Merhaba, {displayName}.</h1>
               <p>{ROLE_LABELS[user?.rol] || "Kampüs"} çalışma alanına özel yanıtlar.</p>
             </div>
@@ -184,7 +184,6 @@ export default function AssistantPage({ user }) {
               {gecmisYukleniyor && mesajlar.length === 0 && <div className="assistant-history-loading"><span /><span /><span /></div>}
               {!gecmisYukleniyor && mesajlar.length === 0 && (
                 <div className="assistant-welcome">
-                  <span className="assistant-welcome-icon"><Sparkles size={20} /></span>
                   <span className="assistant-welcome-label">KAMPÜS VERİLERİYLE ÇALIŞIR</span>
                   <h2>Akademik konularda nereden başlayalım?</h2>
                   <p>{context.title} kapsamında sorularını yanıtlayabilirim. Başlangıç için sağdaki örneklerden birini seçebilir veya kendi sorunu yazabilirsin.</p>
@@ -266,7 +265,7 @@ export default function AssistantPage({ user }) {
               <div className="assistant-privacy-note">Asistan senin adına kayıt, silme veya yetki değişikliği yapmaz. Bilgi eksikse bunu açıkça belirtir.</div>
             </section>
 
-            <div className="assistant-tip"><Sparkles size={15} /><p><strong>Daha iyi yanıt için</strong> ders kodu veya sınav tarihi gibi ayrıntıları soruna ekleyebilirsin.</p></div>
+            <div className="assistant-tip"><p><strong>Daha iyi yanıt için</strong> ders kodu veya sınav tarihi gibi ayrıntıları soruna ekleyebilirsin.</p></div>
           </aside>
         </div>
       </div>

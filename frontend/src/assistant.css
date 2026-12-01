@@ -29,8 +29,7 @@
 .assistant-history-error button { border: 0; color: #a64b51; background: transparent; cursor: pointer; font-size: 9px; font-weight: 850; white-space: nowrap; }
 .assistant-message-list { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 17px; overflow-y: auto; padding: 23px clamp(16px, 3vw, 30px); scroll-behavior: smooth; }
 .assistant-welcome { display: grid; justify-items: center; max-width: 560px; margin: auto; padding: 30px 10px 38px; text-align: center; }
-.assistant-welcome-icon { display: grid; width: 54px; height: 54px; place-items: center; border: 1px solid #d5ece4; border-radius: 18px; color: #288579; background: linear-gradient(145deg, #f0fbf6, #e6f5f1); box-shadow: 0 12px 28px #27877d14; }
-.assistant-welcome-label { margin-top: 15px; color: #3a9487; font-size: 8px; font-weight: 900; letter-spacing: 1.25px; }
+.assistant-welcome-label { color: #3a9487; font-size: 8px; font-weight: 900; letter-spacing: 1.25px; }
 .assistant-welcome h2 { margin: 9px 0 7px; color: #203f47; font-size: clamp(19px, 2.5vw, 25px); letter-spacing: -.55px; }
 .assistant-welcome p { max-width: 450px; margin: 0; color: #778a96; font-size: 11px; line-height: 1.7; }
 .assistant-welcome-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 17px; }
@@ -90,8 +89,7 @@
 .assistant-context-card li { display: flex; align-items: flex-start; gap: 7px; color: #60777c; font-size: 9px; line-height: 1.5; }
 .assistant-context-card li svg { flex: 0 0 auto; margin-top: 1px; color: #3a9a7f; }
 .assistant-privacy-note { padding: 10px; border: 1px solid #e9e9f4; border-radius: 11px; color: #6c7191; background: #f7f7fc; font-size: 8px; line-height: 1.55; }
-.assistant-tip { display: flex; align-items: flex-start; gap: 9px; padding: 13px 15px; border: 1px solid #e5e6f3; border-radius: 15px; color: #666d94; background: linear-gradient(120deg, #f9f8ff, #f5f7fc); }
-.assistant-tip svg { flex: 0 0 auto; color: #7b79be; }
+.assistant-tip { padding: 13px 15px; border: 1px solid #e5e6f3; border-radius: 15px; color: #666d94; background: linear-gradient(120deg, #f9f8ff, #f5f7fc); }
 .assistant-tip p { margin: 0; font-size: 9px; line-height: 1.6; }
 .assistant-tip strong { color: #454c78; }
 

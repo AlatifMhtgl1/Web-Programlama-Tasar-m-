@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownToLine, BookOpen, CalendarClock, CheckCircle2, ClipboardList,
-  Clock3, GraduationCap, Search, Sparkles, Users,
+  Clock3, GraduationCap, Search, Users,
 } from "lucide-react";
 import http from "../api/http";
 
@@ -116,7 +116,7 @@ export default function LecturerPage({ user }) {
     <main className="dashboard-page lecturer-dashboard">
       <header className="dashboard-hero lecturer-hero">
         <div className="dashboard-hero-copy">
-          <div className="dashboard-eyebrow"><Sparkles size={13} /> AKADEMİK ÇALIŞMA ALANI</div>
+          <div className="dashboard-eyebrow">AKADEMİK ÇALIŞMA ALANI</div>
           <h1>Hoş geldiniz, {firstName}.<br />Dersleriniz kontrolünüzde.</h1>
           <p>Sınıf listenizi yönetin, sınav tercihlerinizi iletin ve akademik takviminizi tek merkezden izleyin.</p>
         </div>

@@ -64,7 +64,6 @@
 .dashboard-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   margin-bottom: 13px;
   color: #c5edff;
   font-size: 10px;
