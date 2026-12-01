@@ -69,6 +69,8 @@ export default function AdminPage({ user }) {
   const [yerlesemeyenler, setYerlesemeyenler] = useState([]);
   const [raporlar, setRaporlar] = useState([]);
   const [kullanicilar, setKullanicilar] = useState([]);
+  const [kullaniciForm, setKullaniciForm] = useState({ adSoyad: "", email: "", password: "", rol: "Akademisyen", ogrenciNo: "" });
+  const [kullaniciKaydediliyor, setKullaniciKaydediliyor] = useState(false);
   const [salonlar, setSalonlar] = useState([]);
   const [genelBakis, setGenelBakis] = useState({ courses: 0, students: 0, lecturers: 0, rooms: 0, enrollments: 0, publishedExams: 0 });
   const [kullaniciArama, setKullaniciArama] = useState("");
@@ -259,6 +261,24 @@ export default function AdminPage({ user }) {
       await http.put("/admin/users/" + account.id, { rol: role, aktif: active });
       const { data } = await http.get("/admin/users"); setKullanicilar(data); await genelBakisYukle(); setMesaj("Kullanıcı yetkisi güncellendi.");
     } catch (err) { setHata(err.response?.data?.message || "Kullanıcı güncellenemedi."); }
+  };
+
+  const handleKullaniciEkle = async (e) => {
+    e.preventDefault();
+    temizleUyari();
+    setKullaniciKaydediliyor(true);
+    try {
+      const { data: account } = await http.post("/admin/users", kullaniciForm);
+      const { data } = await http.get("/admin/users");
+      setKullanicilar(data);
+      await genelBakisYukle();
+      setKullaniciForm({ adSoyad: "", email: "", password: "", rol: "Akademisyen", ogrenciNo: "" });
+      setMesaj(`${account.adSoyad} hesabı veritabanına kaydedildi.`);
+    } catch (err) {
+      setHata(err.response?.data?.message || "Hesap oluşturulamadı.");
+    } finally {
+      setKullaniciKaydediliyor(false);
+    }
   };
 
   const handleDonemKaydet = async (e) => {
@@ -628,6 +648,14 @@ export default function AdminPage({ user }) {
           </form>
           <section className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2><p className="text-xs text-slate-500 mt-1">Hesapları arayın, role göre süzün ve erişim durumlarını yönetin.</p></div><span className="course-state">{filtreliKullanicilar.length} / {kullanicilar.length} hesap</span></div>
+            <form onSubmit={handleKullaniciEkle} className="grid gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-3">
+              <label className="text-xs font-medium text-slate-600">Ad soyad<input required maxLength={120} value={kullaniciForm.adSoyad} onChange={(e) => setKullaniciForm({ ...kullaniciForm, adSoyad: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+              <label className="text-xs font-medium text-slate-600">E-posta<input required type="email" autoComplete="email" value={kullaniciForm.email} onChange={(e) => setKullaniciForm({ ...kullaniciForm, email: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+              <label className="text-xs font-medium text-slate-600">Rol<select value={kullaniciForm.rol} onChange={(e) => setKullaniciForm({ ...kullaniciForm, rol: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><option value="Akademisyen">Akademisyen</option><option value="Ogrenci">Öğrenci</option></select></label>
+              <label className="text-xs font-medium text-slate-600">Geçici şifre<input required type="password" autoComplete="new-password" minLength={8} maxLength={128} value={kullaniciForm.password} onChange={(e) => setKullaniciForm({ ...kullaniciForm, password: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /><span className="mt-1 block font-normal">8-128 karakter; harf ve rakam içermeli.</span></label>
+              {kullaniciForm.rol === "Ogrenci" && <label className="text-xs font-medium text-slate-600">Öğrenci numarası<input value={kullaniciForm.ogrenciNo} onChange={(e) => setKullaniciForm({ ...kullaniciForm, ogrenciNo: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>}
+              <div className="flex items-end"><button type="submit" disabled={kullaniciKaydediliyor} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-60">{kullaniciKaydediliyor ? "Kaydediliyor..." : "Hesap oluştur"}</button></div>
+            </form>
             <div className="admin-user-toolbar">
               <label className="course-search"><Search size={16} /><input value={kullaniciArama} onChange={(e) => setKullaniciArama(e.target.value)} placeholder="Ad, e-posta veya öğrenci numarası ara" aria-label="Kullanıcıları ara" /></label>
               <select value={rolFiltresi} onChange={(e) => setRolFiltresi(e.target.value)} aria-label="Role göre filtrele"><option value="hepsi">Tüm roller</option><option value="Ogrenci">Öğrenciler</option><option value="Akademisyen">Akademisyenler</option><option value="Admin">Yöneticiler</option></select>
