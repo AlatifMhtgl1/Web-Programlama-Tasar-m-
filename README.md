@@ -20,7 +20,7 @@ Gerekenler: .NET 10 SDK, Node.js (Vite'ın desteklediği güncel LTS) ve npm. Ve
 4. Başka terminalde frontend klasöründe `npm install` ve `npm run dev` çalıştırın; `http://localhost:5173` adresini açın.
 5. API belgeleri `http://localhost:5146/swagger`, API sağlık kontrolü `http://localhost:5146/health`, PostgreSQL bağlantı kontrolü `http://localhost:5146/health/database` adresindedir.
 
-Geliştirme hesapları ve örnek veriler yayın ortamında otomatik oluşturulmaz.
+Geliştirme hesapları ve örnek veriler yayın ortamında otomatik oluşturulmaz. Herkese açık kayıt ekranı öğrenci hesabı açar; yöneticiler akademisyen ve öğrenci hesaplarını yönetim panelindeki **Hesap rolleri ve erişim** bölümünden ekleyebilir veya rollerini değiştirebilir. Hesap parolaları API tarafından hash'lenerek PostgreSQL'de saklanır.
 
 ### Yerel deneme hesapları
 

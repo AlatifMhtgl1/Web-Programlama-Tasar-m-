@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualBasic.FileIO;
@@ -13,10 +14,11 @@ using backend.Services;
 namespace backend.Controllers;
 
 [ApiController, Route("api/[controller]"), Authorize(Roles = "Admin")]
-public class AdminController(AppDbContext db, ExamPlanningService planner, EnrollmentService enrollmentService) : ControllerBase
+public class AdminController(AppDbContext db, ExamPlanningService planner, EnrollmentService enrollmentService, PasswordHasher<User> hasher) : ControllerBase
 {
     public record CreateCourseRequest(string Kod, string Ad, int AkademisyenId, int Kontenjan, string Gun, string Baslangic, string Bitis, string Derslik);
     public record CreateRoomRequest(string Ad, int Kapasite);
+    public record CreateUserRequest(string AdSoyad, string Email, string Password, string Rol, string? OgrenciNo);
     public record TermRequest(string Ad, DateTime SecimBaslangic, DateTime SecimBitis, DateTime SinavBaslangic, DateTime SinavBitis, string Oturumlar, int SinavSuresiDakika = 90);
     public record ExamChangeRequest(DateTime Baslangic);
     public record UserUpdateRequest(string Rol, bool Aktif);
@@ -42,6 +44,36 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
 
     [HttpGet("users")]
     public async Task<IActionResult> Users(CancellationToken ct) => Ok(await db.Users.AsNoTracking().OrderBy(x => x.AdSoyad).Select(x => new { x.Id, x.AdSoyad, x.Email, x.Rol, x.OgrenciNo, x.Aktif }).ToListAsync(ct));
+
+    [HttpPost("users")]
+    public async Task<IActionResult> CreateUser(CreateUserRequest request, CancellationToken ct)
+    {
+        var name = request.AdSoyad?.Trim();
+        var email = request.Email?.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 120 ||
+            string.IsNullOrWhiteSpace(email) || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email))
+            return BadRequest(new { message = "Ad soyad ve geçerli bir e-posta girin." });
+        if (request.Rol is not ("Ogrenci" or "Akademisyen"))
+            return BadRequest(new { message = "Yalnızca öğrenci veya akademisyen hesabı oluşturabilirsiniz." });
+        if (!PasswordRules.IsValid(request.Password))
+            return BadRequest(new { message = "Şifre harf ve rakam içeren 8-128 karakter olmalıdır." });
+        if (await db.Users.AnyAsync(x => x.Email == email, ct))
+            return Conflict(new { message = "Bu e-posta adresi zaten kayıtlı." });
+
+        var account = new User
+        {
+            AdSoyad = name,
+            Email = email,
+            Rol = request.Rol,
+            OgrenciNo = request.Rol == "Ogrenci" ? request.OgrenciNo?.Trim() : null
+        };
+        account.PasswordHash = hasher.HashPassword(account, request.Password);
+        db.Users.Add(account);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException) { return Conflict(new { message = "Bu e-posta adresi zaten kayıtlı." }); }
+
+        return Ok(new { account.Id, account.AdSoyad, account.Email, account.Rol, account.OgrenciNo, account.Aktif });
+    }
 
     [HttpPost("courses")]
     public async Task<IActionResult> CreateCourse(CreateCourseRequest request, CancellationToken ct)

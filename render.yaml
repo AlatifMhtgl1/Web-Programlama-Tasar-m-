@@ -19,6 +19,8 @@ services:
         generateValue: true
       - key: AllowedOrigins
         sync: false
+      - key: GROQ_API_KEY
+        sync: false
       - key: BootstrapAdmin__Email
         sync: false
       - key: BootstrapAdmin__Password
