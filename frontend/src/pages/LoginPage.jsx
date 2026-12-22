@@ -3,6 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, ArrowLeft, ArrowRight, BookOpenCheck, Eye, EyeOff } from "lucide-react";
 import http from "../api/http";
 
+const DEMO_ACCOUNTS = [
+  { role: "Ogrenci", label: "Öğrenci", email: "ogrenci@kampusakisi.test", password: "Ogrenci2026!Demo" },
+  { role: "Akademisyen", label: "Akademisyen", email: "akademisyen@kampusakisi.test", password: "Akademisyen2026!Demo" },
+  { role: "Admin", label: "Yönetici", email: "admin@kampusakisi.test", password: "AkisAdmin2026!Demo" },
+];
+
 export default function LoginPage({ onLogin }) {
   const [mode, setMode] = useState("login");
   const [name, setName] = useState("");
@@ -31,14 +37,11 @@ export default function LoginPage({ onLogin }) {
   };
 
   const demoLogin = async (role) => {
-    const accounts = {
-      Ogrenci: ["ogrenci@kampusakisi.test", "Ogrenci2026!Demo"],
-      Akademisyen: ["akademisyen@kampusakisi.test", "Akademisyen2026!Demo"],
-      Admin: ["admin@kampusakisi.test", "AkisAdmin2026!Demo"],
-    };
+    const account = DEMO_ACCOUNTS.find((item) => item.role === role);
+    if (!account) return;
     setBusy(true); setError(""); setInfo("");
     try {
-      const { data } = await http.post("/auth/login", { email: accounts[role][0], password: accounts[role][1] });
+      const { data } = await http.post("/auth/login", { email: account.email, password: account.password });
       localStorage.setItem("token", data.token); localStorage.setItem("user", JSON.stringify(data.user));
       onLogin(data.user); goToRole(data.user.rol);
     } catch (err) {
@@ -86,7 +89,14 @@ export default function LoginPage({ onLogin }) {
             <label>Şifre<span className="password-wrap"><input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} maxLength={128} required placeholder="En az 8 karakter; harf ve rakam" /><button type="button" aria-label="Şifreyi göster" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
             <button className="submit-button" disabled={busy}>{busy ? "Bağlanıyor..." : mode === "login" ? <>Giriş yap <ArrowRight size={18} /></> : <>Hesabımı oluştur <ArrowRight size={18} /></>}</button>
           </form>
-          {import.meta.env.DEV && <div className="demo-area"><p>Geliştirme örnek hesapları</p><div>{["Ogrenci", "Akademisyen", "Admin"].map((role) => <button key={role} disabled={busy} onClick={() => demoLogin(role)}>{role === "Ogrenci" ? "Öğrenci" : role === "Akademisyen" ? "Akademisyen" : "Yönetici"} ile dene</button>)}</div></div>}
+          {mode === "login" && <section className="demo-area" aria-label="Test hesapları">
+            <div className="demo-heading">
+              <span className="demo-icon"><BookOpenCheck size={15} /></span>
+              <div><h3>Demo hesapları</h3><p>Rolü seçin, test panelini hemen açın.</p></div>
+            </div>
+            <div className="demo-buttons">{DEMO_ACCOUNTS.map(({ role, label }) => <button key={role} disabled={busy} onClick={() => demoLogin(role)}>{label}<ArrowRight size={14} /></button>)}</div>
+            <small>Test işlemleri ortak demo verilerinde görünür.</small>
+          </section>}
           <div className="login-privacy">Güvenli oturum · Şifreler korumalı olarak saklanır</div>
         </div>
       </section>

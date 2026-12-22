@@ -390,6 +390,38 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
         return Ok(new { message = "Kullanıcı güncellendi." });
     }
 
+    [HttpDelete("users/{id:int}")]
+    public async Task<IActionResult> DeleteUser(int id, CancellationToken ct)
+    {
+        var currentUserId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        if (id == currentUserId)
+            return BadRequest(new { message = "Kendi hesabınızı silemezsiniz." });
+
+        var account = await db.Users.FindAsync([id], ct);
+        if (account is null) return NotFound(new { message = "Kullanıcı bulunamadı." });
+        if (account.Rol == "Admin" && account.Aktif &&
+            await db.Users.CountAsync(x => x.Rol == "Admin" && x.Aktif, ct) <= 1)
+            return BadRequest(new { message = "Sistemde en az bir etkin yönetici hesabı kalmalıdır." });
+
+        var hasRelatedRecords =
+            await db.Courses.AnyAsync(x => x.AkademisyenId == id, ct) ||
+            await db.Enrollments.AnyAsync(x => x.StudentId == id, ct) ||
+            await db.ExamSeats.AnyAsync(x => x.StudentId == id, ct) ||
+            await db.ExamSessions.AnyAsync(x => x.GozetmenId == id, ct) ||
+            await db.ExamPreferences.AnyAsync(x => x.LecturerId == id, ct);
+        if (hasRelatedRecords)
+            return Conflict(new { message = "Bu hesabın ders, kayıt veya sınav ilişkileri var. Önce bu ilişkileri yönetin ya da hesabı devre dışı bırakın." });
+
+        db.Users.Remove(account);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { message = "Kullanıcı mevcut kayıtları nedeniyle silinemedi. Hesabı devre dışı bırakabilirsiniz." });
+        }
+
+        return NoContent();
+    }
+
     [HttpGet("reports")]
     public async Task<IActionResult> Reports(CancellationToken ct)
     {
