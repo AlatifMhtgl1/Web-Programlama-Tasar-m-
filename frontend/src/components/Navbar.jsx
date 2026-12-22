@@ -6,10 +6,12 @@ export default function Navbar({ user, onLogout }) {
   const location = useLocation();
   if (!user) return null;
 
-  const roleName = user.rol === "Ogrenci" ? "Öğrenci" : user.rol === "Akademisyen" ? "Akademisyen" : "Yönetici";
+  const roleName = user.rol === "Ogrenci" ? "Öğrenci" : user.rol === "Akademisyen" ? "Akademisyen" : user.rol === "Test" ? "Test kullanıcısı" : "Yönetici";
   const initials = (user.adSoyad || "Kampüs").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("tr-TR");
-  const homePath = user.rol === "Admin" ? "/admin" : user.rol === "Akademisyen" ? "/lecturer" : "/student";
-  const links = user.rol === "Ogrenci"
+  const homePath = user.rol === "Admin" ? "/admin" : user.rol === "Akademisyen" ? "/lecturer" : user.rol === "Test" ? "/test" : "/student";
+  const links = user.rol === "Test"
+    ? [{ to: "/test", label: "Test merkezi", icon: LayoutDashboard }]
+    : user.rol === "Ogrenci"
     ? [
       { to: "/student", label: "Derslerim", icon: LayoutDashboard },
       { to: "/student/exams", label: "Sınav takvimim", icon: CalendarDays },
@@ -34,9 +36,9 @@ export default function Navbar({ user, onLogout }) {
               <Icon size={14} /> {label}
             </Link>
           ))}
-          <Link to="/assistant" className={`app-nav-link ${location.pathname === "/assistant" ? "active" : ""}`}>
+          {user.rol !== "Test" && <Link to="/assistant" className={`app-nav-link ${location.pathname === "/assistant" ? "active" : ""}`}>
             <Bot size={14} /> Asistan
-          </Link>
+          </Link>}
           <div className="app-user-chip" title={`${user.adSoyad} · ${roleName}`}>
             <span className="app-user-avatar">{initials}</span>
             <span className="app-user-meta"><strong>{user.adSoyad}</strong><span>{roleName}</span></span>

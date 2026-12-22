@@ -34,6 +34,8 @@ Docker Compose veya `SEED_DEMO_DATA=true` ile boş bir geliştirme veritabanı i
 
 Seed yalnızca veritabanında henüz kullanıcı yoksa çalışır. Eski SQLite dosyaları bu PostgreSQL veritabanına otomatik aktarılmaz.
 
+Değerlendirme için giriş ekranındaki **Test paneli** kısayolu, test hesabıyla bütün rolleri ayrı ayrı denemeyi sağlar. Test kullanıcısı: `testwebprogramlama@kampusakisi.test` / `TestWebProgramlama2026!`. Yönetici, kullanıcı yönetiminden **Test kullanıcısı** rolüyle hesap oluşturabilir; test panelindeki öğrenci, akademisyen ve yönetici düğmeleri ilgili demo hesaplarına geçirir.
+
 ## Yerel PostgreSQL container seçeneği
 
 Docker Desktop açıksa VS Code'da `Ctrl+Shift+P` → `Tasks: Run Task` → `Tam projeyi başlat` seçin. Bu görev PostgreSQL'i başlatır, API imajını oluşturur ve frontend geliştirme sunucusunu açar. Yerel `.env` dosyasındaki PostgreSQL ve JWT sırları Git'e eklenmez. Veritabanı `postgres_data` adlı kalıcı volume'de saklanır.
