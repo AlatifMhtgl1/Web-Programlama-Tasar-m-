@@ -21,7 +21,6 @@ import {
   X,
 } from "lucide-react";
 import http from "../api/http";
-import { DEMO_ROLES } from "../demoAccounts";
 
 export default function AdminPage({ user }) {
   const manuelKullaniciSirasiAnahtari = `kampusakisi:admin-user-order:${user?.id ?? "admin"}`;
@@ -90,7 +89,6 @@ export default function AdminPage({ user }) {
     }
   });
   const [suruklenenKullaniciId, setSuruklenenKullaniciId] = useState(null);
-  const [parolaSifirlaniyor, setParolaSifirlaniyor] = useState(false);
   const genelBakisYukle = async () => {
     try { const { data } = await http.get("/admin/overview"); setGenelBakis(data); } catch { /* Kalan yönetim bölümleri çalışmaya devam eder. */ }
   };
@@ -347,26 +345,6 @@ export default function AdminPage({ user }) {
     } catch (error) {
       console.error("Hesap sıralaması kaydedilemedi.", error);
       setHata("Sıralama bu tarayıcıya kaydedilemedi; sayfa yenilenince sıfırlanabilir.");
-    }
-  };
-
-  const handleEtkinHesapParolalariniSifirla = async () => {
-    const studentPassword = DEMO_ROLES.find((account) => account.role === "Ogrenci")?.password;
-    const lecturerPassword = DEMO_ROLES.find((account) => account.role === "Akademisyen")?.password;
-    if (!studentPassword || !lecturerPassword) {
-      setHata("Demo hesap parolaları yapılandırılmamış.");
-      return;
-    }
-    if (!window.confirm("Yalnızca etkin demo öğrenci ve akademisyen hesaplarının parolaları ortak demo parolalarıyla değiştirilecek. Devam edilsin mi?")) return;
-    setParolaSifirlaniyor(true);
-    temizleUyari();
-    try {
-      const { data } = await http.post("/admin/users/reset-active-passwords", { studentPassword, lecturerPassword });
-      setMesaj(`${data.students} etkin öğrenci ve ${data.lecturers} etkin akademisyen hesabının parolası güncellendi.`);
-    } catch (err) {
-      setHata(err.response?.data?.message || "Etkin hesap parolaları güncellenemedi.");
-    } finally {
-      setParolaSifirlaniyor(false);
     }
   };
 
@@ -760,10 +738,6 @@ export default function AdminPage({ user }) {
           </form>
           <section className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2><p className="text-xs text-slate-500 mt-1">Hesapları arayın, sıralayın ve erişim durumlarını yönetin.</p></div><span className="course-state">{filtreliKullanicilar.length} / {kullanicilar.length} hesap</span></div>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
-              <div><strong className="text-sm text-amber-950">Etkin demo hesap parolaları</strong><p className="mt-1 text-xs text-amber-800">Yalnızca demo e-posta adresli etkin öğrenci ve akademisyenleri etkiler; gerçek, pasif ve yönetici hesapları değişmez.</p></div>
-              <button type="button" onClick={handleEtkinHesapParolalariniSifirla} disabled={parolaSifirlaniyor} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60">{parolaSifirlaniyor ? "Güncelleniyor..." : "Etkin parolaları eşitle"}</button>
-            </div>
             <form onSubmit={handleKullaniciEkle} className="grid gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-3">
               <label className="text-xs font-medium text-slate-600">Ad soyad<input required maxLength={120} value={kullaniciForm.adSoyad} onChange={(e) => setKullaniciForm({ ...kullaniciForm, adSoyad: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
               <label className="text-xs font-medium text-slate-600">E-posta<input required type="email" autoComplete="email" value={kullaniciForm.email} onChange={(e) => setKullaniciForm({ ...kullaniciForm, email: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
