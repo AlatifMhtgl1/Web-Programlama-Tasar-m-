@@ -69,33 +69,31 @@ public class ExamPlanningService(AppDbContext db)
         await tx.CommitAsync(ct);
         var exams = await db.ExamSessions.AsNoTracking().Include(x => x.Course).Include(x => x.Koltuklar).ThenInclude(x => x.Room)
             .Where(x => x.Durum == "Taslak").OrderBy(x => x.Baslangic).ToListAsync(ct);
-        var examResults = exams.Select(x =>
-        {
-            preferences.TryGetValue(x.CourseId, out var preference);
-            var localStart = CampusClock.FromUtc(x.Baslangic);
-            var preferredDays = PreferenceValues(preference?.TercihEdilenGun, ',');
-            var preferredSessions = PreferenceValues(preference?.TercihEdilenSaat, ';');
-            var hasStructuredPreference = preferredDays.Length > 0 || preferredSessions.Length > 0;
-            return new
-            {
-                x.Id,
-                dersKod = x.Course!.Kod,
-                dersAd = x.Course.Ad,
-                oturum = $"{localStart:dd.MM.yyyy HH:mm}-{CampusClock.FromUtc(x.Bitis):HH:mm}",
-                salon = string.Join(", ", x.Koltuklar.Select(s => s.Room!.Ad).Distinct()),
-                ogrenciSayisi = x.Koltuklar.Count,
-                durum = x.Durum,
-                lecturerPreference = preference is null ? null : new
-                {
-                    days = preferredDays,
-                    sessions = preferredSessions,
-                    note = preference.TercihMetni,
-                    matched = hasStructuredPreference ? MatchesPreference(preference, localStart) : (bool?)null
-                }
-            };
-        }).ToList();
+        var examResults = exams.Select(x => ToExamResult(x, preferences.GetValueOrDefault(x.CourseId))).ToList();
         return new { exams = examResults,
             unplaced, unplacedDetails = unplaced };
+    }
+
+    public async Task<object> GetCurrentPlanAsync(CancellationToken ct)
+    {
+        var exams = await db.ExamSessions.AsNoTracking()
+            .Include(x => x.Course)
+            .Include(x => x.Koltuklar).ThenInclude(x => x.Room)
+            .OrderBy(x => x.Baslangic)
+            .ToListAsync(ct);
+        var courseIds = exams.Select(x => x.CourseId).Distinct().ToArray();
+        var preferences = await db.ExamPreferences.AsNoTracking()
+            .Where(x => courseIds.Contains(x.CourseId))
+            .ToDictionaryAsync(x => x.CourseId, ct);
+        var status = exams.Any(x => x.Durum == "Taslak") ? "Taslak"
+            : exams.Any(x => x.Durum == "Yayında") ? "Yayında"
+            : "Taslak";
+        return new
+        {
+            exams = exams.Select(x => ToExamResult(x, preferences.GetValueOrDefault(x.CourseId))).ToList(),
+            unplaced = Array.Empty<string>(),
+            status
+        };
     }
 
     public async Task<(bool Success, string Message)> PublishAsync(CancellationToken ct)
@@ -156,5 +154,30 @@ public class ExamPlanningService(AppDbContext db)
         string.IsNullOrWhiteSpace(value)
             ? []
             : value.Split(separator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    private static object ToExamResult(ExamSession exam, ExamPreference? preference)
+    {
+        var localStart = CampusClock.FromUtc(exam.Baslangic);
+        var preferredDays = PreferenceValues(preference?.TercihEdilenGun, ',');
+        var preferredSessions = PreferenceValues(preference?.TercihEdilenSaat, ';');
+        var hasStructuredPreference = preferredDays.Length > 0 || preferredSessions.Length > 0;
+        return new
+        {
+            exam.Id,
+            dersKod = exam.Course!.Kod,
+            dersAd = exam.Course.Ad,
+            oturum = $"{localStart:dd.MM.yyyy HH:mm}-{CampusClock.FromUtc(exam.Bitis):HH:mm}",
+            salon = string.Join(", ", exam.Koltuklar.Select(s => s.Room!.Ad).Distinct()),
+            ogrenciSayisi = exam.Koltuklar.Count,
+            durum = exam.Durum,
+            lecturerPreference = preference is null ? null : new
+            {
+                days = preferredDays,
+                sessions = preferredSessions,
+                note = preference.TercihMetni,
+                matched = hasStructuredPreference ? MatchesPreference(preference, localStart) : (bool?)null
+            }
+        };
+    }
 }
 

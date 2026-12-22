@@ -110,14 +110,14 @@ export default function LecturerPage({ user }) {
     link.download = `${seciliDers.kod}-ogrenci-listesi.csv`; link.click(); URL.revokeObjectURL(link.href);
   };
 
-  const firstName = user?.adSoyad?.trim().split(/\s+/)[0] || "Akademisyen";
+  const displayName = user?.adSoyad?.trim() || "Akademisyen";
 
   return (
     <main className="dashboard-page lecturer-dashboard">
       <header className="dashboard-hero lecturer-hero">
         <div className="dashboard-hero-copy">
           <div className="dashboard-eyebrow">AKADEMİK ÇALIŞMA ALANI</div>
-          <h1>Hoş geldiniz, {firstName}.<br />Dersleriniz kontrolünüzde.</h1>
+          <h1>Merhaba, {displayName}.<br />Dersleriniz kontrolünüzde.</h1>
           <p>Sınıf listenizi yönetin, sınav tercihlerinizi iletin ve akademik takviminizi tek merkezden izleyin.</p>
         </div>
         <aside className="dashboard-hero-side">

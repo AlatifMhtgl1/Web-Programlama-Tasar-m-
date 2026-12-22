@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, BookOpen, CalendarDays, Check, Clipboard, GraduationCap, Send, ShieldCheck, UserRound } from "lucide-react";
+import { Bot, BookOpen, CalendarDays, Check, Clipboard, GraduationCap, Send, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import http from "../api/http";
 import "../assistant.css";
 
@@ -67,9 +67,10 @@ export default function AssistantPage({ user }) {
   const [kopyalamaHatasi, setKopyalamaHatasi] = useState("");
   const mesajSonuRef = useRef(null);
   const composerRef = useRef(null);
+  const clearedAtKey = `kampusakisi:assistant-cleared-at:${user?.id ?? user?.email ?? "user"}`;
   const prompts = ROLE_PROMPTS[user?.rol] || ROLE_PROMPTS.Ogrenci;
   const context = ROLE_CONTEXT[user?.rol] || ROLE_CONTEXT.Ogrenci;
-  const displayName = user?.adSoyad?.trim().split(/\s+/)[0] || ROLE_LABELS[user?.rol] || "Kullanıcı";
+  const displayName = user?.adSoyad?.trim() || ROLE_LABELS[user?.rol] || "Kullanıcı";
   const answerCount = mesajlar.filter((message) => message.kim === "bot" && !message.hata).length;
 
   useEffect(() => {
@@ -78,7 +79,8 @@ export default function AssistantPage({ user }) {
       .then(({ data }) => {
         if (!active) return;
         if (!Array.isArray(data)) throw new Error("Sohbet geçmişi beklenen biçimde alınamadı.");
-        setMesajlar(historyToMessages(data));
+        const clearedAt = Number(localStorage.getItem(clearedAtKey)) || 0;
+        setMesajlar(historyToMessages(data.filter((entry) => new Date(entry.olusturulmaTarihiUtc).getTime() > clearedAt)));
       })
       .catch((error) => {
         if (!active) return;
@@ -86,7 +88,7 @@ export default function AssistantPage({ user }) {
       })
       .finally(() => { if (active) setGecmisYukleniyor(false); });
     return () => { active = false; };
-  }, [gecmisYenileme]);
+  }, [clearedAtKey, gecmisYenileme]);
 
   useEffect(() => {
     mesajSonuRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -141,6 +143,17 @@ export default function AssistantPage({ user }) {
     setGecmisYenileme((value) => value + 1);
   };
 
+  const clearConversationView = () => {
+    try {
+      localStorage.setItem(clearedAtKey, String(Date.now()));
+      setMesajlar([]);
+      setGecmisHatasi("");
+    } catch (error) {
+      console.error("Asistan görünümü temizlenemedi.", error);
+      setGecmisHatasi("Sohbet görünümü temizlenemedi. Tarayıcı depolama alanını kontrol edin.");
+    }
+  };
+
   const copyAnswer = async (message) => {
     try {
       await navigator.clipboard.writeText(message.metin);
@@ -172,6 +185,7 @@ export default function AssistantPage({ user }) {
             <div className="assistant-chat-header">
               <div className="assistant-chat-avatar"><Bot size={18} /></div>
               <div><strong>Akademik danışmanın</strong><span>{gecmisYukleniyor ? "Geçmiş yükleniyor…" : `${answerCount} yanıt · son 40 konuşma`}</span></div>
+              {mesajlar.length > 0 && <button type="button" className="assistant-clear-button" onClick={clearConversationView} disabled={yukleniyor} title="Mesajlar veritabanında korunur." aria-label="Sohbet görünümünü temizle"><Trash2 size={14} /> Temizle</button>}
               <span className="assistant-live-status"><i /> Hazır</span>
             </div>
 

@@ -292,14 +292,14 @@ export default function StudentPage({ user }) {
     }
   };
 
-  const firstName = user?.adSoyad?.trim().split(/\s+/)[0] || "Öğrenci";
+  const displayName = user?.adSoyad?.trim() || "Öğrenci";
 
   return (
     <main className="dashboard-page student-dashboard">
       <header className="dashboard-hero student-hero">
         <div className="dashboard-hero-copy">
           <div className="dashboard-eyebrow">ÖĞRENCİ YAŞAM MERKEZİ</div>
-          <h1>Merhaba, {firstName}.<br />Dönem planın hazır.</h1>
+          <h1>Merhaba, {displayName}.<br />Dönem planın hazır.</h1>
           <p>Derslerini seç, haftalık akışını dengele ve sınav takvimini tek yerden takip et.</p>
         </div>
         <aside className="dashboard-hero-side">

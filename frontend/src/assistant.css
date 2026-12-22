@@ -23,6 +23,9 @@
 .assistant-chat-header > div:nth-child(2) { display: grid; gap: 3px; }
 .assistant-chat-header strong { color: #28424b; font-size: 11px; }
 .assistant-chat-header span { color: #8998a4; font-size: 9px; }
+.assistant-clear-button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; border: 1px solid #e8dada; border-radius: 9px; color: #a64b51; background: #fff; cursor: pointer; font-size: 9px; font-weight: 750; white-space: nowrap; }
+.assistant-clear-button:hover:not(:disabled) { border-color: #e7b5b8; background: #fff7f6; }
+.assistant-clear-button:disabled { opacity: .5; cursor: wait; }
 .assistant-live-status { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 6px 9px; border-radius: 99px; color: #397c67 !important; background: #edf8f1; font-size: 8px !important; font-weight: 800; }
 .assistant-live-status i { width: 6px; height: 6px; border-radius: 50%; background: #42aa7d; box-shadow: 0 0 0 3px #42aa7d20; }
 .assistant-history-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 17px; border-bottom: 1px solid #f1d8d5; color: #a64b51; background: #fff7f6; font-size: 9px; }

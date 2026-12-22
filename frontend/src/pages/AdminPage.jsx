@@ -9,6 +9,7 @@ import {
   CalendarDays,
   ClipboardList,
   AlertTriangle,
+  GripVertical,
   Pencil,
   Play,
   RefreshCw,
@@ -20,8 +21,10 @@ import {
   X,
 } from "lucide-react";
 import http from "../api/http";
+import { DEMO_ROLES } from "../demoAccounts";
 
 export default function AdminPage({ user }) {
+  const manuelKullaniciSirasiAnahtari = `kampusakisi:admin-user-order:${user?.id ?? "admin"}`;
   const [sekme, setSekme] = useState("ders-donem"); // "ders-donem" | "veri-yukle" | "sinav-plani" | "raporlar"
   const [mesaj, setMesaj] = useState("");
   const [hata, setHata] = useState("");
@@ -76,6 +79,18 @@ export default function AdminPage({ user }) {
   const [kullaniciArama, setKullaniciArama] = useState("");
   const [rolFiltresi, setRolFiltresi] = useState("hepsi");
   const [durumFiltresi, setDurumFiltresi] = useState("hepsi");
+  const [kullaniciSiralamasi, setKullaniciSiralamasi] = useState("ad-asc");
+  const [manuelKullaniciSirasi, setManuelKullaniciSirasi] = useState(() => {
+    try {
+      const savedOrder = JSON.parse(localStorage.getItem(manuelKullaniciSirasiAnahtari) || "[]");
+      return Array.isArray(savedOrder) ? savedOrder.map(String) : [];
+    } catch (error) {
+      console.error("Hesap sıralaması yüklenemedi.", error);
+      return [];
+    }
+  });
+  const [suruklenenKullaniciId, setSuruklenenKullaniciId] = useState(null);
+  const [parolaSifirlaniyor, setParolaSifirlaniyor] = useState(false);
   const genelBakisYukle = async () => {
     try { const { data } = await http.get("/admin/overview"); setGenelBakis(data); } catch { /* Kalan yönetim bölümleri çalışmaya devam eder. */ }
   };
@@ -87,8 +102,9 @@ export default function AdminPage({ user }) {
       http.get("/admin/rooms"),
       http.get("/admin/courses"),
       http.get("/admin/terms"),
+      http.get("/admin/exams"),
     ]);
-    const [overview, reports, users, rooms, courses, term] = results;
+    const [overview, reports, users, rooms, courses, term, exams] = results;
     const loadedCount = results.filter((result) => result.status === "fulfilled").length;
 
     if (overview.status === "fulfilled") setGenelBakis(overview.value.data);
@@ -98,6 +114,11 @@ export default function AdminPage({ user }) {
     if (courses.status === "fulfilled") setDersler(courses.value.data);
     if (term.status === "fulfilled" && term.value.data) {
       setDonemForm((current) => ({ ...current, ...term.value.data }));
+    }
+    if (exams.status === "fulfilled") {
+      setSinavPlani(exams.value.data.exams || []);
+      setYerlesemeyenler(exams.value.data.unplaced || []);
+      setPlanDurumu(exams.value.data.status || "Taslak");
     }
 
     if (users.status === "fulfilled" && rooms.status === "fulfilled") {
@@ -128,8 +149,24 @@ export default function AdminPage({ user }) {
       const matchesRole = rolFiltresi === "hepsi" || account.rol === rolFiltresi;
       const matchesStatus = durumFiltresi === "hepsi" || (durumFiltresi === "etkin" ? account.aktif : !account.aktif);
       return matchesQuery && matchesRole && matchesStatus;
-    });
-  }, [kullanicilar, kullaniciArama, rolFiltresi, durumFiltresi]);
+      }).sort((a, b) => {
+        const byName = a.adSoyad.localeCompare(b.adSoyad, "tr", { sensitivity: "base" });
+        if (kullaniciSiralamasi === "ad-desc") return -byName;
+        if (kullaniciSiralamasi === "rol") {
+          const roleOrder = { Admin: 0, Test: 1, Akademisyen: 2, Ogrenci: 3 };
+          return (roleOrder[a.rol] ?? 4) - (roleOrder[b.rol] ?? 4) || byName;
+        }
+        if (kullaniciSiralamasi === "manuel") {
+          const aIndex = manuelKullaniciSirasi.indexOf(String(a.id));
+          const bIndex = manuelKullaniciSirasi.indexOf(String(b.id));
+          if (aIndex < 0 && bIndex < 0) return byName;
+          if (aIndex < 0) return 1;
+          if (bIndex < 0) return -1;
+          return aIndex - bIndex || byName;
+        }
+        return byName;
+      });
+  }, [kullanicilar, kullaniciArama, rolFiltresi, durumFiltresi, kullaniciSiralamasi, manuelKullaniciSirasi]);
 
   const filtreliDersler = useMemo(() => {
     const query = dersArama.trim().toLocaleLowerCase("tr-TR");
@@ -161,6 +198,18 @@ export default function AdminPage({ user }) {
       dolmakUzere,
     };
   }, [dersler]);
+  const raporOzeti = useMemo(() => {
+    const kapasite = raporlar.reduce((sum, item) => sum + (Number(item.kapasite) || 0), 0);
+    const kullanilan = raporlar.reduce((sum, item) => sum + (Number(item.kullanilan) || 0), 0);
+    const cakismaSayisi = raporlar.reduce((sum, item) => sum + (Number(item.cakismaSayisi) || 0), 0);
+    const cakisanDerslik = raporlar.filter((item) => Number(item.cakismaSayisi) > 0).length;
+    return {
+      doluluk: kapasite > 0 ? Math.round(kullanilan / kapasite * 100) : 0,
+      cakismaSayisi,
+      cakisanDerslik,
+      cakismaYuzdesi: raporlar.length > 0 ? Math.round(cakisanDerslik / raporlar.length * 100) : 0,
+    };
+  }, [raporlar]);
 
   const handleDersEkle = async (e) => {
     e.preventDefault();
@@ -276,6 +325,51 @@ export default function AdminPage({ user }) {
     }
   };
 
+  const handleKullaniciSirala = (draggedId, targetId) => {
+    if (draggedId === targetId) return;
+    const orderedAccounts = [...kullanicilar].sort((a, b) => {
+      const aIndex = manuelKullaniciSirasi.indexOf(String(a.id));
+      const bIndex = manuelKullaniciSirasi.indexOf(String(b.id));
+      if (aIndex < 0 && bIndex < 0) return a.adSoyad.localeCompare(b.adSoyad, "tr", { sensitivity: "base" });
+      if (aIndex < 0) return 1;
+      if (bIndex < 0) return -1;
+      return aIndex - bIndex;
+    });
+    const ids = orderedAccounts.map((account) => String(account.id));
+    const from = ids.indexOf(String(draggedId));
+    const to = ids.indexOf(String(targetId));
+    if (from < 0 || to < 0) return;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    setManuelKullaniciSirasi(ids);
+    try {
+      localStorage.setItem(manuelKullaniciSirasiAnahtari, JSON.stringify(ids));
+      setHata("");
+    } catch (error) {
+      console.error("Hesap sıralaması kaydedilemedi.", error);
+      setHata("Sıralama bu tarayıcıya kaydedilemedi; sayfa yenilenince sıfırlanabilir.");
+    }
+  };
+
+  const handleEtkinHesapParolalariniSifirla = async () => {
+    const studentPassword = DEMO_ROLES.find((account) => account.role === "Ogrenci")?.password;
+    const lecturerPassword = DEMO_ROLES.find((account) => account.role === "Akademisyen")?.password;
+    if (!studentPassword || !lecturerPassword) {
+      setHata("Demo hesap parolaları yapılandırılmamış.");
+      return;
+    }
+    if (!window.confirm("Yalnızca etkin demo öğrenci ve akademisyen hesaplarının parolaları ortak demo parolalarıyla değiştirilecek. Devam edilsin mi?")) return;
+    setParolaSifirlaniyor(true);
+    temizleUyari();
+    try {
+      const { data } = await http.post("/admin/users/reset-active-passwords", { studentPassword, lecturerPassword });
+      setMesaj(`${data.students} etkin öğrenci ve ${data.lecturers} etkin akademisyen hesabının parolası güncellendi.`);
+    } catch (err) {
+      setHata(err.response?.data?.message || "Etkin hesap parolaları güncellenemedi.");
+    } finally {
+      setParolaSifirlaniyor(false);
+    }
+  };
+
   const handleKullaniciEkle = async (e) => {
     e.preventDefault();
     temizleUyari();
@@ -360,9 +454,11 @@ export default function AdminPage({ user }) {
 
     try {
       const { data } = await http.post("/admin/exams/generate");
-      if (Array.isArray(data?.exams)) setSinavPlani(data.exams);
       if (Array.isArray(data?.unplaced)) setYerlesemeyenler(data.unplaced);
-      setPlanDurumu("Taslak");
+      const { data: currentPlan } = await http.get("/admin/exams");
+      setSinavPlani(currentPlan.exams || []);
+      setYerlesemeyenler(currentPlan.unplaced || data?.unplaced || []);
+      setPlanDurumu(currentPlan.status || "Taslak");
       setMesaj("Sınav planı Taslak olarak üretildi.");
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
@@ -374,11 +470,14 @@ export default function AdminPage({ user }) {
     temizleUyari();
     try {
       await http.post("/admin/exams/publish");
+      const { data } = await http.get("/admin/exams");
+      setSinavPlani(data.exams || []);
+      setYerlesemeyenler(data.unplaced || []);
+      setPlanDurumu(data.status || "Yayında");
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
       return;
     }
-    setPlanDurumu("Yayında");
     await genelBakisYukle();
     setMesaj("Sınav planı yayınlandı; öğrenci ve akademisyenlere görünür duruma geçti.");
   };
@@ -399,14 +498,14 @@ export default function AdminPage({ user }) {
     } catch { setHata("Rapor indirilemedi."); }
   };
 
-  const firstName = user?.adSoyad?.trim().split(/\s+/)[0] || "Yönetici";
+  const displayName = user?.adSoyad?.trim() || "Yönetici";
 
   return (
     <main className="dashboard-page admin-dashboard">
       <header className="dashboard-hero admin-hero">
         <div className="dashboard-hero-copy">
           <div className="dashboard-eyebrow">KAMPÜS OPERASYON MERKEZİ</div>
-          <h1>Merhaba, {firstName}.<br />Kampüsünüz tek merkezde.</h1>
+          <h1>Merhaba, {displayName}.<br />Kampüsünüz tek merkezde.</h1>
           <p>Dönem akışını yönetin, verileri içe aktarın ve sınav programını güvenle planlayın.</p>
         </div>
         <aside className="dashboard-hero-side">
@@ -660,7 +759,11 @@ export default function AdminPage({ user }) {
             </button>
           </form>
           <section className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2><p className="text-xs text-slate-500 mt-1">Hesapları arayın, role göre süzün ve erişim durumlarını yönetin.</p></div><span className="course-state">{filtreliKullanicilar.length} / {kullanicilar.length} hesap</span></div>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2><p className="text-xs text-slate-500 mt-1">Hesapları arayın, sıralayın ve erişim durumlarını yönetin.</p></div><span className="course-state">{filtreliKullanicilar.length} / {kullanicilar.length} hesap</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <div><strong className="text-sm text-amber-950">Etkin demo hesap parolaları</strong><p className="mt-1 text-xs text-amber-800">Yalnızca demo e-posta adresli etkin öğrenci ve akademisyenleri etkiler; gerçek, pasif ve yönetici hesapları değişmez.</p></div>
+              <button type="button" onClick={handleEtkinHesapParolalariniSifirla} disabled={parolaSifirlaniyor} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60">{parolaSifirlaniyor ? "Güncelleniyor..." : "Etkin parolaları eşitle"}</button>
+            </div>
             <form onSubmit={handleKullaniciEkle} className="grid gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-3">
               <label className="text-xs font-medium text-slate-600">Ad soyad<input required maxLength={120} value={kullaniciForm.adSoyad} onChange={(e) => setKullaniciForm({ ...kullaniciForm, adSoyad: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
               <label className="text-xs font-medium text-slate-600">E-posta<input required type="email" autoComplete="email" value={kullaniciForm.email} onChange={(e) => setKullaniciForm({ ...kullaniciForm, email: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
@@ -673,9 +776,35 @@ export default function AdminPage({ user }) {
               <label className="course-search"><Search size={16} /><input value={kullaniciArama} onChange={(e) => setKullaniciArama(e.target.value)} placeholder="Ad, e-posta veya öğrenci numarası ara" aria-label="Kullanıcıları ara" /></label>
               <select value={rolFiltresi} onChange={(e) => setRolFiltresi(e.target.value)} aria-label="Role göre filtrele"><option value="hepsi">Tüm roller</option><option value="Ogrenci">Öğrenciler</option><option value="Akademisyen">Akademisyenler</option><option value="Admin">Yöneticiler</option></select>
               <select value={durumFiltresi} onChange={(e) => setDurumFiltresi(e.target.value)} aria-label="Duruma göre filtrele"><option value="hepsi">Tüm durumlar</option><option value="etkin">Etkin hesaplar</option><option value="pasif">Devre dışı</option></select>
+              <select value={kullaniciSiralamasi} onChange={(e) => setKullaniciSiralamasi(e.target.value)} aria-label="Hesap sıralaması"><option value="ad-asc">Ad (A–Z)</option><option value="ad-desc">Ad (Z–A)</option><option value="rol">Role göre</option><option value="manuel">Manuel (sürükle)</option></select>
             </div>
+            {kullaniciSiralamasi === "manuel" && <p className="admin-user-sort-hint">Hesapları tutamaçtan fareyle sürükleyip istediğiniz sıraya bırakın. Sıralama bu tarayıcıda saklanır.</p>}
             <div className="divide-y divide-slate-100">
-              {filtreliKullanicilar.map((account) => <div key={account.id} className="admin-user-row">
+              {filtreliKullanicilar.map((account) => <div
+                key={account.id}
+                className={`admin-user-row ${suruklenenKullaniciId === account.id ? "is-dragging" : ""}`}
+                onDragOver={(event) => { if (kullaniciSiralamasi === "manuel") { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }}
+                onDrop={(event) => {
+                  if (kullaniciSiralamasi !== "manuel") return;
+                  event.preventDefault();
+                  const draggedId = event.dataTransfer.getData("text/plain");
+                  if (draggedId) handleKullaniciSirala(draggedId, account.id);
+                  setSuruklenenKullaniciId(null);
+                }}
+              >
+                {kullaniciSiralamasi === "manuel" && <button
+                  type="button"
+                  draggable
+                  className="admin-user-drag-handle"
+                  title="Hesabı sürükleyerek sırala"
+                  aria-label={`${account.adSoyad} hesabını sürükleyerek sırala`}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/plain", String(account.id));
+                    setSuruklenenKullaniciId(account.id);
+                  }}
+                  onDragEnd={() => setSuruklenenKullaniciId(null)}
+                ><GripVertical size={17} /></button>}
                 <div className="admin-user-info"><b>{account.adSoyad}</b><span>{account.email}{account.ogrenciNo ? ` · ${account.ogrenciNo}` : ""}</span></div>
                 <div className="flex items-center gap-2">
                   <span className={`course-state ${account.aktif ? "enrolled" : "warning"}`}>{account.aktif ? "Etkin" : "Pasif"}</span>
@@ -714,6 +843,7 @@ export default function AdminPage({ user }) {
               <Upload className="w-4 h-4" />
               <span>Dosyayı Yükle ve Doğrula</span>
             </button>
+            <a href="/demo-student-import.csv" download className="text-xs font-semibold text-sky-700 underline underline-offset-2">Örnek CSV indir (1 geçerli, 1 hatalı satır)</a>
           </form>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
@@ -788,6 +918,7 @@ export default function AdminPage({ user }) {
                   <th className="py-2.5 px-3">Salon</th>
                   <th className="py-2.5 px-3">Akademisyen tercihi</th>
                   <th className="py-2.5 px-3">Öğrenci Sayısı</th>
+                  <th className="py-2.5 px-3">Durum</th>
                 </tr>
               </thead>
               <tbody>
@@ -800,6 +931,7 @@ export default function AdminPage({ user }) {
                       <input
                         type="text"
                         value={s.oturum}
+                        disabled={s.durum !== "Taslak"}
                         onChange={(e) => setSinavPlani((prev) => prev.map((item) => item.id === s.id ? { ...item, oturum: e.target.value } : item))}
                         onBlur={() => handleOturumKaydet(s)}
                         className="border border-slate-300 rounded px-2.5 py-1 text-xs"
@@ -821,6 +953,7 @@ export default function AdminPage({ user }) {
                       ) : <span className="text-slate-400">Tercih yok</span>}
                     </td>
                     <td className="py-2.5 px-3 text-slate-700">{s.ogrenciSayisi}</td>
+                    <td className="py-2.5 px-3"><span className={`course-state ${s.durum === "Yayında" ? "enrolled" : "warning"}`}>{s.durum}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -851,6 +984,11 @@ export default function AdminPage({ user }) {
           </div>
 
           <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <article className="rounded-lg border border-sky-200 bg-sky-50 p-3"><div className="text-xs text-sky-800">Ağırlıklı salon doluluğu</div><strong className="mt-1 block text-xl text-sky-950">%{raporOzeti.doluluk}</strong><small className="text-xs text-sky-700">En yüksek eşzamanlı kullanım / toplam kapasite</small></article>
+              <article className="rounded-lg border border-amber-200 bg-amber-50 p-3"><div className="text-xs text-amber-800">Çakışan derslik oranı</div><strong className="mt-1 block text-xl text-amber-950">%{raporOzeti.cakismaYuzdesi}</strong><small className="text-xs text-amber-700">{raporOzeti.cakisanDerslik} / {raporlar.length} derslik · {raporOzeti.cakismaSayisi} çakışma</small></article>
+              <article className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-xs text-slate-600">Raporlanan derslik</div><strong className="mt-1 block text-xl text-slate-900">{raporlar.length}</strong><small className="text-xs text-slate-600">Gerçek sınav yerleşimlerinden hesaplanır</small></article>
+            </div>
             {raporlar.map((r) => (
               <div key={r.salon} className="border border-slate-200 rounded-lg p-3">
                 <div className="flex justify-between text-xs font-medium text-slate-700 mb-1.5">
@@ -858,7 +996,7 @@ export default function AdminPage({ user }) {
                     {r.salon} ({r.kullanilan}/{r.kapasite} kapasite)
                   </span>
                   <span>
-                    Doluluk: %{r.dolulukYuzde} | Çakışma: {r.cakismaSayisi}
+                    Doluluk: %{r.dolulukYuzde} | Çakışma: {r.cakismaSayisi} (%{r.cakismaYuzde || 0})
                   </span>
                 </div>
                 <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">

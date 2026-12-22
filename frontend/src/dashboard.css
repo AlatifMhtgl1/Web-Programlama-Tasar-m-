@@ -390,10 +390,15 @@
 .admin-capacity-track { height: 5px; overflow: hidden; border-radius: 99px; background: #e8f0ee; }
 .admin-capacity-track span { display: block; height: 100%; border-radius: inherit; background: #45ac91; transition: width .2s ease; }
 .admin-capacity-track span.warning { background: #e0a13d; }
-.admin-user-toolbar { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(145px, .35fr) minmax(145px, .35fr); gap: 9px; }
+.admin-user-toolbar { display: grid; grid-template-columns: minmax(220px, 1fr) repeat(3, minmax(145px, .35fr)); gap: 9px; }
 .admin-user-toolbar .course-search { min-width: 0; }
 .admin-user-toolbar select { padding: 0 10px; }
+.admin-user-sort-hint { margin: -2px 0 0; color: #64748b; font-size: 11px; }
 .admin-user-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; }
+.admin-user-row.is-dragging { opacity: .45; }
+.admin-user-drag-handle { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; padding: 7px; border: 1px solid #dce5e2; border-radius: 8px; color: #72837d; background: #f8fbfa; cursor: grab; touch-action: none; }
+.admin-user-drag-handle:active { cursor: grabbing; }
+.admin-user-drag-handle:hover { color: #197c68; border-color: #9dcfc0; background: #f1faf6; }
 .admin-user-info { display: grid; gap: 4px; min-width: 0; }
 .admin-user-info b { overflow: hidden; color: #293b50; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .admin-user-info span { overflow: hidden; color: #88968f; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
