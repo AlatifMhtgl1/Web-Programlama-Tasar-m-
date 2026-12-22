@@ -53,8 +53,8 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
         if (string.IsNullOrWhiteSpace(name) || name.Length > 120 ||
             string.IsNullOrWhiteSpace(email) || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email))
             return BadRequest(new { message = "Ad soyad ve geçerli bir e-posta girin." });
-        if (request.Rol is not ("Ogrenci" or "Akademisyen"))
-            return BadRequest(new { message = "Yalnızca öğrenci veya akademisyen hesabı oluşturabilirsiniz." });
+        if (request.Rol is not ("Ogrenci" or "Akademisyen" or "Test"))
+            return BadRequest(new { message = "Öğrenci, akademisyen veya test hesabı oluşturabilirsiniz." });
         if (!PasswordRules.IsValid(request.Password))
             return BadRequest(new { message = "Şifre harf ve rakam içeren 8-128 karakter olmalıdır." });
         if (await db.Users.AnyAsync(x => x.Email == email, ct))
@@ -377,7 +377,7 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
     [HttpPut("users/{id:int}")]
     public async Task<IActionResult> UpdateUser(int id, UserUpdateRequest request, CancellationToken ct)
     {
-        if (request.Rol is not ("Admin" or "Akademisyen" or "Ogrenci")) return BadRequest(new { message = "Rol geçersiz." });
+        if (request.Rol is not ("Admin" or "Akademisyen" or "Ogrenci" or "Test")) return BadRequest(new { message = "Rol geçersiz." });
         if (id == int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) && (!request.Aktif || request.Rol != "Admin"))
             return BadRequest(new { message = "Kendi etkin yönetici hesabınızı devre dışı bırakamaz veya rolünü değiştiremezsiniz." });
         var user = await db.Users.FindAsync([id], ct);

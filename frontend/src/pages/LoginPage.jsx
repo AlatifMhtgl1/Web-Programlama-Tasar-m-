@@ -2,12 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, ArrowLeft, ArrowRight, BookOpenCheck, Eye, EyeOff } from "lucide-react";
 import http from "../api/http";
-
-const DEMO_ACCOUNTS = [
-  { role: "Ogrenci", label: "Öğrenci", email: "ogrenci@kampusakisi.test", password: "Ogrenci2026!Demo" },
-  { role: "Akademisyen", label: "Akademisyen", email: "akademisyen@kampusakisi.test", password: "Akademisyen2026!Demo" },
-  { role: "Admin", label: "Yönetici", email: "admin@kampusakisi.test", password: "AkisAdmin2026!Demo" },
-];
+import { LOGIN_ACCOUNTS, dashboardPath } from "../demoAccounts";
 
 export default function LoginPage({ onLogin }) {
   const [mode, setMode] = useState("login");
@@ -20,7 +15,7 @@ export default function LoginPage({ onLogin }) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
-  const goToRole = (role) => navigate(role === "Admin" ? "/admin" : role === "Akademisyen" ? "/lecturer" : "/student");
+  const goToRole = (role) => navigate(dashboardPath(role));
   const signIn = async (loginEmail = email, loginPassword = password) => {
     setBusy(true); setError(""); setInfo("");
     try {
@@ -37,13 +32,21 @@ export default function LoginPage({ onLogin }) {
   };
 
   const demoLogin = async (role) => {
-    const account = DEMO_ACCOUNTS.find((item) => item.role === role);
+    const account = LOGIN_ACCOUNTS.find((item) => item.role === role);
     if (!account) return;
     setBusy(true); setError(""); setInfo("");
     try {
-      const { data } = await http.post("/auth/login", { email: account.email, password: account.password });
-      localStorage.setItem("token", data.token); localStorage.setItem("user", JSON.stringify(data.user));
-      onLogin(data.user); goToRole(data.user.rol);
+      for (const loginEmail of account.emails) {
+        try {
+          const { data } = await http.post("/auth/login", { email: loginEmail, password: account.password });
+          localStorage.setItem("token", data.token); localStorage.setItem("user", JSON.stringify(data.user));
+          onLogin(data.user); goToRole(data.user.rol);
+          return;
+        } catch (err) {
+          if (err.response?.status !== 401) throw err;
+        }
+      }
+      setError("Demo hesabı bulunamadı veya devre dışı. Hesap bilgilerini yöneticiden kontrol edin.");
     } catch (err) {
       setError(err.response?.data?.message || (err.response
         ? "Demo girişi başarısız oldu. Geliştirme veritabanında test hesaplarının oluşturulduğunu kontrol edin."
@@ -94,7 +97,7 @@ export default function LoginPage({ onLogin }) {
               <span className="demo-icon"><BookOpenCheck size={15} /></span>
               <div><h3>Demo hesapları</h3><p>Rolü seçin, test panelini hemen açın.</p></div>
             </div>
-            <div className="demo-buttons">{DEMO_ACCOUNTS.map(({ role, label }) => <button key={role} disabled={busy} onClick={() => demoLogin(role)}>{label}<ArrowRight size={14} /></button>)}</div>
+            <div className="demo-buttons">{LOGIN_ACCOUNTS.map(({ role, label }) => <button key={role} disabled={busy} onClick={() => demoLogin(role)}>{label}<ArrowRight size={14} /></button>)}</div>
             <small>Test işlemleri ortak demo verilerinde görünür.</small>
           </section>}
           <div className="login-privacy">Güvenli oturum · Şifreler korumalı olarak saklanır</div>
