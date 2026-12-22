@@ -73,6 +73,9 @@ export default function AdminPage({ user }) {
   const [kullanicilar, setKullanicilar] = useState([]);
   const [kullaniciForm, setKullaniciForm] = useState({ adSoyad: "", email: "", password: "", rol: "Akademisyen", ogrenciNo: "" });
   const [kullaniciKaydediliyor, setKullaniciKaydediliyor] = useState(false);
+  const [parolaSifirlamaPaneliAcik, setParolaSifirlamaPaneliAcik] = useState(() => new URLSearchParams(window.location.search).get("password-reset") === "1");
+  const [parolaSifirlamaForm, setParolaSifirlamaForm] = useState({ studentPassword: "", lecturerPassword: "" });
+  const [parolaSifirlaniyor, setParolaSifirlaniyor] = useState(false);
   const [salonlar, setSalonlar] = useState([]);
   const [genelBakis, setGenelBakis] = useState({ courses: 0, students: 0, lecturers: 0, rooms: 0, enrollments: 0, publishedExams: 0 });
   const [kullaniciArama, setKullaniciArama] = useState("");
@@ -376,6 +379,24 @@ export default function AdminPage({ user }) {
       return;
     }
     setMesaj("Dönem, ders seçim penceresi ve sınav oturumları güncellendi.");
+  };
+
+  const handleParolalariEsitle = async (e) => {
+    e.preventDefault();
+    if (!window.confirm("Bu işlem tüm etkin öğrenci ve akademisyen hesaplarının giriş parolasını değiştirecek. Devam edilsin mi?")) return;
+    setParolaSifirlaniyor(true);
+    temizleUyari();
+    try {
+      const { data } = await http.post("/admin/users/reset-active-passwords", parolaSifirlamaForm);
+      setMesaj(`${data.students} etkin öğrenci ve ${data.lecturers} etkin akademisyen hesabının parolası güncellendi.`);
+      setParolaSifirlamaForm({ studentPassword: "", lecturerPassword: "" });
+      setParolaSifirlamaPaneliAcik(false);
+      window.history.replaceState({}, "", window.location.pathname);
+    } catch (err) {
+      setHata(err.response?.data?.message || "Etkin hesap parolaları güncellenemedi.");
+    } finally {
+      setParolaSifirlaniyor(false);
+    }
   };
 
   const handleDosyaSec = (e) => {
@@ -738,6 +759,12 @@ export default function AdminPage({ user }) {
           </form>
           <section className="lg:col-span-2 bg-white p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-slate-800">Hesap rolleri ve erişim</h2><p className="text-xs text-slate-500 mt-1">Hesapları arayın, sıralayın ve erişim durumlarını yönetin.</p></div><span className="course-state">{filtreliKullanicilar.length} / {kullanicilar.length} hesap</span></div>
+            {parolaSifirlamaPaneliAcik && <form onSubmit={handleParolalariEsitle} className="grid gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 md:grid-cols-3">
+              <p className="text-xs text-amber-950 md:col-span-3">Etkin tüm öğrenci ({kullanicilar.filter((account) => account.rol === "Ogrenci" && account.aktif).length}) ve akademisyen ({kullanicilar.filter((account) => account.rol === "Akademisyen" && account.aktif).length}) hesapları etkilenir; kurumsal e-posta kullanan hesaplar da dahildir. Yeni parolaları aşağıya girip işlemi onaylayın.</p>
+              <label className="text-xs font-medium text-slate-700">Öğrenci parolası<input required type="password" autoComplete="new-password" minLength={8} maxLength={128} value={parolaSifirlamaForm.studentPassword} onChange={(event) => setParolaSifirlamaForm({ ...parolaSifirlamaForm, studentPassword: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+              <label className="text-xs font-medium text-slate-700">Akademisyen parolası<input required type="password" autoComplete="new-password" minLength={8} maxLength={128} value={parolaSifirlamaForm.lecturerPassword} onChange={(event) => setParolaSifirlamaForm({ ...parolaSifirlamaForm, lecturerPassword: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+              <div className="flex items-end"><button type="submit" disabled={parolaSifirlaniyor} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60">{parolaSifirlaniyor ? "Güncelleniyor..." : "Tüm etkin parolaları güncelle"}</button></div>
+            </form>}
             <form onSubmit={handleKullaniciEkle} className="grid gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-3">
               <label className="text-xs font-medium text-slate-600">Ad soyad<input required maxLength={120} value={kullaniciForm.adSoyad} onChange={(e) => setKullaniciForm({ ...kullaniciForm, adSoyad: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
               <label className="text-xs font-medium text-slate-600">E-posta<input required type="email" autoComplete="email" value={kullaniciForm.email} onChange={(e) => setKullaniciForm({ ...kullaniciForm, email: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>

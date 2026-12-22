@@ -402,10 +402,7 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
             return BadRequest(new { message = "Şifreler harf ve rakam içeren 8-128 karakter olmalıdır." });
 
         var accounts = await db.Users
-            .Where(x => x.Aktif &&
-                ((x.Rol == "Ogrenci" && x.Email.EndsWith("@kampusakisi.test")) ||
-                 (x.Rol == "Akademisyen" &&
-                  (x.Email.EndsWith("@kampusakisi.test") || x.Email == "akademisyen@kampusakisi.test1"))))
+            .Where(x => x.Aktif && (x.Rol == "Ogrenci" || x.Rol == "Akademisyen"))
             .ToListAsync(ct);
         var students = 0;
         var lecturers = 0;
