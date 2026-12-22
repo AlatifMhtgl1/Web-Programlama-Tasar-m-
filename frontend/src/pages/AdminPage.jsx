@@ -263,6 +263,19 @@ export default function AdminPage({ user }) {
     } catch (err) { setHata(err.response?.data?.message || "Kullanıcı güncellenemedi."); }
   };
 
+  const handleKullaniciSil = async (account) => {
+    if (account.id === user?.id || !window.confirm(`${account.adSoyad} hesabı kalıcı olarak silinsin mi? İlişkili kayıtları olan hesaplar silinemez.`)) return;
+    temizleUyari();
+    try {
+      await http.delete(`/admin/users/${account.id}`);
+      setKullanicilar((current) => current.filter((item) => item.id !== account.id));
+      await genelBakisYukle();
+      setMesaj(`${account.adSoyad} hesabı silindi.`);
+    } catch (err) {
+      setHata(err.response?.data?.message || "Kullanıcı silinemedi.");
+    }
+  };
+
   const handleKullaniciEkle = async (e) => {
     e.preventDefault();
     temizleUyari();
@@ -670,6 +683,7 @@ export default function AdminPage({ user }) {
                     <option value="Ogrenci">Öğrenci</option><option value="Akademisyen">Akademisyen</option><option value="Admin">Yönetici</option>
                   </select>
                   <button type="button" disabled={account.id === user?.id} onClick={() => handleRolDegistir(account, account.rol, !account.aktif)} className="admin-user-toggle">{account.aktif ? "Devre dışı bırak" : "Etkinleştir"}</button>
+                  <button type="button" disabled={account.id === user?.id} onClick={() => handleKullaniciSil(account)} aria-label={`${account.adSoyad} hesabını sil`} className="admin-user-toggle"><Trash2 size={14} /> Sil</button>
                 </div>
               </div>)}
               {filtreliKullanicilar.length === 0 && <div className="empty-state"><Users size={22} /><strong>Eşleşen hesap bulunamadı</strong><span>Arama veya filtre ölçütlerini değiştirebilirsiniz.</span><button className="course-filter active" type="button" onClick={() => { setKullaniciArama(""); setRolFiltresi("hepsi"); setDurumFiltresi("hepsi"); }}>Filtreleri temizle</button></div>}
