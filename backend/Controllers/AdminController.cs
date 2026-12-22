@@ -22,6 +22,7 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
     public record TermRequest(string Ad, DateTime SecimBaslangic, DateTime SecimBitis, DateTime SinavBaslangic, DateTime SinavBitis, string Oturumlar, int SinavSuresiDakika = 90);
     public record ExamChangeRequest(DateTime Baslangic);
     public record UserUpdateRequest(string Rol, bool Aktif);
+    public record ActivePasswordResetRequest(string StudentPassword, string LecturerPassword);
 
     [HttpGet("overview")]
     public async Task<IActionResult> Overview(CancellationToken ct) => Ok(new
@@ -74,6 +75,10 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
 
         return Ok(new { account.Id, account.AdSoyad, account.Email, account.Rol, account.OgrenciNo, account.Aktif });
     }
+
+    [HttpGet("exams")]
+    public async Task<IActionResult> GetExamPlan(CancellationToken ct) =>
+        Ok(await planner.GetCurrentPlanAsync(ct));
 
     [HttpPost("courses")]
     public async Task<IActionResult> CreateCourse(CreateCourseRequest request, CancellationToken ct)
@@ -390,6 +395,32 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
         return Ok(new { message = "Kullanıcı güncellendi." });
     }
 
+    [HttpPost("users/reset-active-passwords")]
+    public async Task<IActionResult> ResetActivePasswords(ActivePasswordResetRequest request, CancellationToken ct)
+    {
+        if (!PasswordRules.IsValid(request.StudentPassword) || !PasswordRules.IsValid(request.LecturerPassword))
+            return BadRequest(new { message = "Şifreler harf ve rakam içeren 8-128 karakter olmalıdır." });
+
+        var accounts = await db.Users
+            .Where(x => x.Aktif &&
+                ((x.Rol == "Ogrenci" && x.Email.EndsWith("@kampusakisi.test")) ||
+                 (x.Rol == "Akademisyen" &&
+                  (x.Email.EndsWith("@kampusakisi.test") || x.Email == "akademisyen@kampusakisi.test1"))))
+            .ToListAsync(ct);
+        var students = 0;
+        var lecturers = 0;
+        foreach (var account in accounts)
+        {
+            var password = account.Rol == "Ogrenci" ? request.StudentPassword : request.LecturerPassword;
+            account.PasswordHash = hasher.HashPassword(account, password);
+            if (account.Rol == "Ogrenci") students++;
+            else lecturers++;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return Ok(new { students, lecturers });
+    }
+
     [HttpDelete("users/{id:int}")]
     public async Task<IActionResult> DeleteUser(int id, CancellationToken ct)
     {
@@ -436,8 +467,11 @@ public class AdminController(AppDbContext db, ExamPlanningService planner, Enrol
             for (var i = 0; i < roomSessions.Count; i++)
             for (var j = i + 1; j < roomSessions.Count; j++)
                 if (ScheduleRules.DateTimesOverlap(roomSessions[i].Start, roomSessions[i].End, roomSessions[j].Start, roomSessions[j].End)) conflicts++;
+            var possiblePairs = roomSessions.Count * (roomSessions.Count - 1) / 2;
+            var conflictRate = possiblePairs == 0 ? 0 : (int)Math.Round((double)conflicts / possiblePairs * 100);
             return new { salon = room.Ad, kapasite = room.Kapasite, kullanilan = peak,
-                dolulukYuzde = room.Kapasite == 0 ? 0 : (int)Math.Round((double)peak / room.Kapasite * 100), cakismaSayisi = conflicts };
+                dolulukYuzde = room.Kapasite == 0 ? 0 : (int)Math.Round((double)peak / room.Kapasite * 100),
+                cakismaSayisi = conflicts, cakismaYuzde = conflictRate };
         }));
     }
 

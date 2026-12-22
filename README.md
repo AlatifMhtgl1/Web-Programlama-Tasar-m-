@@ -53,6 +53,7 @@ Yönetici paneli en fazla 5 MB CSV veya XLSX dosyası kabul eder. İlk satır ba
 - Ders kayıtları: Email,DersKodu; kayıt dönemi, çakışma ve kontenjan kuralları yine uygulanır.
 
 Aynı e-posta, ders kodu veya öğrenci-ders kaydı ikinci kez eklenmez. Satır numarası ve doğrulama hataları özet olarak döner.
+Yönetim panelindeki **Veri aktarımı** sekmesinden indirilebilen `demo-student-import.csv`, bir geçerli ve bir hatalı örnek satır içerir; doğrulama sonucu bir ekleme ve bir atlanan satır olmalıdır.
 
 ## LLM asistanı
 
