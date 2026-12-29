@@ -46,7 +46,8 @@ public class ChatbotController(AssistantService assistant, AppDbContext db) : Co
         try
         {
             var reply = await assistant.AskAsync(id, role, request.Soru.Trim(), cancellationToken);
-            return Ok(new { yanit = reply.Answer, llmUsed = true, provider = "Groq", model = reply.Model });
+            return Ok(new { yanit = reply.Answer, llmUsed = reply.LlmUsed,
+                provider = reply.LlmUsed ? "Groq" : "KampüsAkış", model = reply.Model });
         }
         catch (AssistantUnavailableException ex)
         {

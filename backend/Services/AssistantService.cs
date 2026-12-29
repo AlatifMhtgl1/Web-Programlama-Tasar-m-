@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace backend.Services;
 
-public record AssistantReply(string Answer, string Model);
+public record AssistantReply(string Answer, string Model, bool LlmUsed = true);
 
 public sealed class AssistantUnavailableException(string message) : Exception(message);
 
@@ -16,6 +16,9 @@ public class AssistantService(AppDbContext db, IHttpClientFactory clients, IConf
 {
     public async Task<AssistantReply> AskAsync(int userId, string role, string question, CancellationToken ct)
     {
+        if (role == "Ogrenci" && IsWeeklyScheduleQuestion(question))
+            return await AnswerWeeklyScheduleAsync(userId, question, ct);
+
         var key = config["GROQ_API_KEY"] ?? config["Groq:ApiKey"];
         if (string.IsNullOrWhiteSpace(key))
             throw new AssistantUnavailableException("Asistan anahtarı sunucuda ayarlı değil. GROQ_API_KEY ortam değişkenini tanımlayın.");
@@ -82,6 +85,56 @@ public class AssistantService(AppDbContext db, IHttpClientFactory clients, IConf
         db.ChatLogs.Add(new ChatLog { UserId = userId, Soru = question[..Math.Min(question.Length, 1000)], Yanit = answer });
         await db.SaveChangesAsync(ct);
         return new AssistantReply(answer, model);
+    }
+
+    private async Task<AssistantReply> AnswerWeeklyScheduleAsync(int userId, string question, CancellationToken ct)
+    {
+        var enrollments = await db.Enrollments.AsNoTracking()
+            .Where(x => x.StudentId == userId)
+            .Include(x => x.Course)
+            .ThenInclude(x => x!.Saatler)
+            .ThenInclude(x => x.Room)
+            .ToListAsync(ct);
+
+        var weekdays = new (string Code, string Name)[]
+        {
+            ("Pzt", "Pazartesi"), ("Sal", "Salı"), ("Çar", "Çarşamba"),
+            ("Per", "Perşembe"), ("Cum", "Cuma")
+        };
+        var entries = weekdays.ToDictionary(day => day.Code, _ => new List<string>(), StringComparer.Ordinal);
+        foreach (var enrollment in enrollments)
+        foreach (var slot in enrollment.Course!.Saatler)
+        {
+            var day = ScheduleRules.NormalizeDay(slot.Gun);
+            if (entries.TryGetValue(day, out var courses))
+                courses.Add($"{enrollment.Course.Kod} {enrollment.Course.Ad} ({slot.Baslangic}-{slot.Bitis}) {slot.Room?.Ad ?? ""}".Trim());
+        }
+
+        var scheduledDays = entries.Where(entry => entry.Value.Count > 0).Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        var lines = weekdays.Where(day => entries[day.Code].Count > 0)
+            .Select(day => $"- {day.Name}: {string.Join(", ", entries[day.Code].OrderBy(course => course, StringComparer.Ordinal))}")
+            .ToArray();
+        var freeDays = weekdays.Where(day => !scheduledDays.Contains(day.Code)).Select(day => day.Name).ToArray();
+        var answer = enrollments.Count == 0
+            ? "Henüz kayıtlı dersiniz bulunmuyor. Haftalık programınızda ders yok. Hafta içi boş günleriniz: " + string.Join(", ", freeDays) + "."
+            : "Haftalık ders programınız:\n" + string.Join("\n", lines) + "\n\nHafta içi boş günleriniz: " +
+                (freeDays.Length == 0 ? "Yok." : string.Join(", ", freeDays) + ".");
+
+        db.ChatLogs.Add(new ChatLog { UserId = userId, Soru = question[..Math.Min(question.Length, 1000)], Yanit = answer });
+        await db.SaveChangesAsync(ct);
+        return new AssistantReply(answer, "yerel-program", false);
+    }
+
+    private static bool IsWeeklyScheduleQuestion(string question)
+    {
+        var normalized = question.Trim().ToLowerInvariant()
+            .Replace('ı', 'i').Replace('ş', 's').Replace('ğ', 'g').Replace('ü', 'u').Replace('ö', 'o').Replace('ç', 'c');
+        return normalized.Contains("derslerim", StringComparison.Ordinal) ||
+            normalized.Contains("dersim", StringComparison.Ordinal) ||
+            normalized.Contains("kayitli ders", StringComparison.Ordinal) ||
+            normalized.Contains("ders program", StringComparison.Ordinal) ||
+            normalized.Contains("haftalik", StringComparison.Ordinal) ||
+            normalized.Contains("bos gun", StringComparison.Ordinal);
     }
 
     private async Task<string> ContextAsync(int userId, string role, CancellationToken ct)

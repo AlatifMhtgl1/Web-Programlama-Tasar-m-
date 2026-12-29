@@ -122,9 +122,6 @@ public class LecturerController(AppDbContext db) : ControllerBase
             if (!sessions.Contains(session, StringComparer.Ordinal)) sessions.Add(session);
         }
 
-        if (note.Length == 0 && days.Count == 0 && sessions.Count == 0)
-            return BadRequest(new { message = "En az bir tercih edilen gün, oturum veya ek not girin." });
-
         var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var course = await db.Courses.FirstOrDefaultAsync(x => x.Id == request.CourseId && x.AkademisyenId == id, cancellationToken);
         if (course is null) return NotFound(new { message = "Bu ders size ait değil veya bulunamadı." });

@@ -73,6 +73,7 @@ export default function LecturerPage({ user }) {
     setMesaj(""); setHata(false);
     if (!tercihDersId) { setMesaj("Önce bir ders seçin."); setHata(true); return; }
     setTercihKaydediliyor(true);
+    const preferenceIsEmpty = !tercihMetni.trim() && tercihGunleri.length === 0 && tercihOturumlari.length === 0;
     try {
       await http.post("/lecturer/exam-preference", {
         courseId: Number(tercihDersId),
@@ -80,17 +81,19 @@ export default function LecturerPage({ user }) {
         preferredDays: tercihGunleri,
         preferredSessions: tercihOturumlari,
       });
-      setTercihler((current) => ({
-        ...current,
-        [tercihDersId]: {
+      setTercihler((current) => {
+        const next = { ...current };
+        if (preferenceIsEmpty) delete next[tercihDersId];
+        else next[tercihDersId] = {
           courseId: Number(tercihDersId),
           preference: tercihMetni.trim(),
           preferredDays: tercihGunleri,
           preferredSessions: tercihOturumlari,
           updatedAt: new Date().toISOString(),
-        },
-      }));
-      setMesaj("Sınav tercihiniz kaydedildi.");
+        };
+        return next;
+      });
+      setMesaj(preferenceIsEmpty ? "Sınav tercihi kaldırıldı." : "Sınav tercihiniz kaydedildi.");
     } catch (error) {
       setMesaj(error.response?.data?.message || "Tercih kaydedilemedi."); setHata(true);
     } finally { setTercihKaydediliyor(false); }
