@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowDownToLine, ArrowRight, BookOpen, CalendarDays, CheckCircle2, Heart,
   Clock3, GraduationCap, Printer, Search, Users, XCircle,
 } from "lucide-react";
 import http from "../api/http";
 
-const GUNLER = ["Pzt", "Sal", "Car", "Per", "Cum"];
+const GUNLER = ["Pzt", "Sal", "Çar", "Per", "Cum"];
 const FILTERS = [
   { id: "tum", label: "Tüm dersler" },
   { id: "kayitli", label: "Kayıtlılarım" },
@@ -20,8 +20,14 @@ function saatDakikaya(value) {
 }
 
 function slotsOverlap(first, second) {
-  if (first.gun !== second.gun) return false;
+  const normalizeDay = (day) => String(day || "").toLocaleLowerCase("tr-TR").replaceAll("c", "ç");
+  if (normalizeDay(first.gun) !== normalizeDay(second.gun)) return false;
   return saatDakikaya(first.baslangic) < saatDakikaya(second.bitis) && saatDakikaya(second.baslangic) < saatDakikaya(first.bitis);
+}
+
+function normalizeSearch(value) {
+  return String(value || "").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replaceAll("ı", "i").replaceAll("ş", "s").replaceAll("ğ", "g").replaceAll("ü", "u").replaceAll("ö", "o").replaceAll("ç", "c");
 }
 
 export default function StudentPage({ user }) {
@@ -55,7 +61,7 @@ export default function StudentPage({ user }) {
     }
   });
 
-  const dersleriYukle = async (showLoading = true) => {
+  const dersleriYukle = useCallback(async (showLoading = true) => {
     if (showLoading) setYukleniyor(true);
     try {
       const { data } = await http.get("/courses");
@@ -63,25 +69,31 @@ export default function StudentPage({ user }) {
       if (typeof data?.enrollmentOpen === "boolean") setKayitAcikMi(data.enrollmentOpen);
       if (data?.termInfo) setDonemBilgisi(data.termInfo);
     } catch {
-      setDersler([]);
+      if (showLoading) setDersler([]);
       setMesaj({ tip: "hata", metin: "Dersler alınamadı. Sunucu bağlantısını kontrol edin." });
     } finally {
       setYukleniyor(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    http.get("/courses").then(({ data }) => {
-      if (!active) return;
-      setDersler(Array.isArray(data) ? data : data?.courses || []);
-      if (typeof data?.enrollmentOpen === "boolean") setKayitAcikMi(data.enrollmentOpen);
-      if (data?.termInfo) setDonemBilgisi(data.termInfo);
-    }).catch(() => {
-      if (active) setMesaj({ tip: "hata", metin: "Dersler alınamadı. Sunucu bağlantısını kontrol edin." });
-    }).finally(() => { if (active) setYukleniyor(false); });
-    return () => { active = false; };
-  }, []);
+    void Promise.resolve().then(() => dersleriYukle(true));
+  }, [dersleriYukle]);
+
+  useEffect(() => {
+    const readIds = (key) => {
+      try { const value = JSON.parse(localStorage.getItem(key) || "[]"); return new Set(Array.isArray(value) ? value.filter(Number.isInteger) : []); }
+      catch { return new Set(); }
+    };
+    const onStorage = (event) => {
+      if (event.key === favoriteStorageKey) setFavoriteIds(readIds(favoriteStorageKey));
+      if (event.key === planStorageKey) setPlannedIds(readIds(planStorageKey));
+    };
+    const onFocus = () => { void dersleriYukle(false); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    return () => { window.removeEventListener("storage", onStorage); window.removeEventListener("focus", onFocus); };
+  }, [favoriteStorageKey, planStorageKey, dersleriYukle]);
 
   const kayitliDersler = useMemo(() => dersler.filter((course) => course.kayitliMi), [dersler]);
   const plannedCourses = useMemo(
@@ -144,9 +156,9 @@ export default function StudentPage({ user }) {
   const haftalikDersSayisi = kayitliDersler.reduce((count, course) => count + (course.saatler || []).length, 0);
   const bosKoltuk = dersler.reduce((count, course) => count + Math.max(0, course.kontenjan - course.kayitliSayisi), 0);
   const visibleCourses = useMemo(() => {
-    const query = arama.trim().toLocaleLowerCase("tr-TR");
+    const query = normalizeSearch(arama.trim());
     return dersler.filter((course) => {
-      const matchesSearch = !query || [course.kod, course.ad, course.akademisyen].some((value) => value?.toLocaleLowerCase("tr-TR").includes(query));
+      const matchesSearch = !query || [course.kod, course.ad, course.akademisyen].some((value) => normalizeSearch(value).includes(query));
       const full = course.kayitliSayisi >= course.kontenjan;
       const matchesFilter = filtre === "tum" ||
         (filtre === "kayitli" && course.kayitliMi) ||
@@ -158,7 +170,8 @@ export default function StudentPage({ user }) {
   }, [dersler, arama, filtre, cakismaHaritasi, kayitAcikMi, favoriteIds]);
 
   const toggleFavorite = (courseId) => {
-    const next = new Set(favoriteIds);
+    const validIds = new Set(dersler.map((course) => course.id));
+    const next = new Set([...favoriteIds].filter((id) => validIds.has(id)));
     if (next.has(courseId)) next.delete(courseId);
     else next.add(courseId);
     try {
@@ -176,7 +189,8 @@ export default function StudentPage({ user }) {
     if (course.kayitliMi) return;
     const removing = plannedIds.has(course.id);
     if (!removing && course.kayitliSayisi >= course.kontenjan) return;
-    const next = new Set(plannedIds);
+    const validIds = new Set(dersler.map((item) => item.id));
+    const next = new Set([...plannedIds].filter((id) => validIds.has(id)));
     if (removing) next.delete(course.id);
     else next.add(course.id);
     try {
@@ -203,6 +217,7 @@ export default function StudentPage({ user }) {
   };
 
   const pngIndir = () => {
+    if (!kayitliDersler.length) return;
     const canvas = document.createElement("canvas");
     canvas.width = 1500;
     canvas.height = 950;
@@ -238,10 +253,21 @@ export default function StudentPage({ user }) {
         context.fillText(`${block.baslangic} – ${block.bitis}`, x + 14, y + 28);
         context.fillStyle = "#1e293b";
         context.font = "bold 15px Arial";
-        context.fillText(`${block.kod} · ${block.ad.slice(0, 25)}`, x + 14, y + 58);
+        const title = `${block.kod} · ${block.ad}`;
+        const words = title.split(/\s+/);
+        const lines = [];
+        let line = "";
+        for (const word of words) {
+          const candidate = line ? `${line} ${word}` : word;
+          if (context.measureText(candidate).width > width - 28 && line) { lines.push(line); line = word; }
+          else line = candidate;
+        }
+        if (line) lines.push(line);
+        const visibleTitleLines = lines.slice(0, 2);
+        visibleTitleLines.forEach((titleLine, lineIndex) => context.fillText(titleLine, x + 14, y + 56 + lineIndex * 17, width - 28));
         context.fillStyle = "#64748b";
         context.font = "14px Arial";
-        context.fillText(`Derslik: ${block.derslik}`, x + 14, y + 88);
+        context.fillText(`Derslik: ${block.derslik}`, x + 14, visibleTitleLines.length > 1 ? y + 104 : y + 88);
       });
     });
     const link = document.createElement("a");
@@ -252,6 +278,7 @@ export default function StudentPage({ user }) {
 
   const handleKayitDegistir = async (course) => {
     setMesaj(null);
+    if (course.kayitliMi && !window.confirm(`${course.kod} dersinden çıkmak istiyor musun?`)) return;
     if (!kayitAcikMi && !course.kayitliMi) {
       setMesaj({ tip: "hata", metin: `Ders seçim penceresi şu an kapalı (${donemBilgisi}).` });
       return;
@@ -287,6 +314,7 @@ export default function StudentPage({ user }) {
       await dersleriYukle(false);
     } catch (error) {
       setMesaj({ tip: "hata", metin: error.response?.data?.message || "Kayıt sunucuya iletilemedi. Bağlantıyı kontrol edin." });
+      await dersleriYukle(false);
     } finally {
       setIslemId(null);
     }
@@ -312,19 +340,19 @@ export default function StudentPage({ user }) {
 
       <section className="dashboard-kpi-grid" aria-label="Dönem özeti">
         <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><BookOpen size={19} /></div><div><span>Kayıtlı ders</span><strong>{kayitliDersler.length}</strong><small>bu dönem programında</small></div></article>
-        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><CalendarDays size={19} /></div><div><span>Haftalık oturum</span><strong>{haftalikDersSayisi}</strong><small>takvimindeki ders saati</small></div></article>
+        <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><CalendarDays size={19} /></div><div><span>Haftalık oturum</span><strong>{haftalikDersSayisi}</strong><small>takvimindeki ders oturumu</small></div></article>
         <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><GraduationCap size={19} /></div><div><span>Seçilebilir ders</span><strong>{uygunDersSayisi}</strong><small>programınla uyumlu</small></div></article>
         <article className="dashboard-kpi"><div className="dashboard-kpi-icon"><Users size={19} /></div><div><span>Açık kontenjan</span><strong>{bosKoltuk}</strong><small>katalogdaki toplam boş yer</small></div></article>
       </section>
 
       {mesaj && <div className={`dashboard-feedback ${mesaj.tip === "hata" ? "error" : ""}`}>{mesaj.tip === "hata" ? <AlertTriangle size={15} style={{ verticalAlign: "-3px", marginRight: 7 }} /> : <CheckCircle2 size={15} style={{ verticalAlign: "-3px", marginRight: 7 }} />}{mesaj.metin}</div>}
 
-      <section className="dashboard-panel">
+      <section className="dashboard-panel student-schedule-panel">
         <div className="dashboard-panel-header">
           <div><h2>Haftalık programın</h2><p>Bir bakışta ders günlerin ve sınıfların</p></div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" onClick={pngIndir} className="course-filter"><ArrowDownToLine size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />PNG indir</button>
-            <button type="button" onClick={() => window.print()} className="course-filter"><Printer size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />Yazdır</button>
+            <button type="button" onClick={pngIndir} className="course-filter" disabled={!kayitliDersler.length}><ArrowDownToLine size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />PNG indir</button>
+            <button type="button" onClick={() => window.print()} className="course-filter" disabled={!kayitliDersler.length}><Printer size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />Yazdır</button>
           </div>
         </div>
         <div className="dashboard-panel-body">
@@ -418,7 +446,7 @@ export default function StudentPage({ user }) {
                   <div className="course-card-top">
                     <span className="course-code">{course.kod}</span>
                     <div className="course-card-actions">
-                      <span className={`course-state ${course.kayitliMi ? "enrolled" : conflict || full ? "warning" : ""}`}>{course.kayitliMi ? "Programında" : conflict ? "Saat çakışıyor" : full ? "Kontenjan dolu" : "Kayıt açık"}</span>
+                      <span className={`course-state ${course.kayitliMi ? "enrolled" : conflict || full || !kayitAcikMi ? "warning" : ""}`}>{course.kayitliMi ? "Programında" : !kayitAcikMi ? "Kayıt kapalı" : conflict ? "Saat çakışıyor" : full ? "Kontenjan dolu" : "Kayıt açık"}</span>
                       <button type="button" className={`course-favorite-toggle ${favoriteIds.has(course.id) ? "active" : ""}`} aria-label={`${course.kod} ${favoriteIds.has(course.id) ? "favorilerimden çıkar" : "favorilerime ekle"}`} aria-pressed={favoriteIds.has(course.id)} onClick={() => toggleFavorite(course.id)}>
                         <Heart size={14} fill={favoriteIds.has(course.id) ? "currentColor" : "none"} />
                       </button>

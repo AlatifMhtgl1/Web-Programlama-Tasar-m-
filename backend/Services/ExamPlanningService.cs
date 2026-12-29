@@ -26,9 +26,13 @@ public class ExamPlanningService(AppDbContext db)
             .ToDictionaryAsync(x => x.CourseId, ct);
         var published = await db.ExamSeats.Include(x => x.ExamSession).Where(x => x.ExamSession!.Durum == "Yayında")
             .Select(x => new { x.StudentId, x.RoomId, x.ExamSession!.Baslangic, x.ExamSession.Bitis }).ToListAsync(ct);
+        var publishedLecturerExams = await db.ExamSessions.AsNoTracking().Include(x => x.Course)
+            .Where(x => x.Durum == "Yayında")
+            .Select(x => new { lecturerId = x.Course!.AkademisyenId, x.Baslangic, x.Bitis }).ToListAsync(ct);
         var slots = MakeSlots(term).ToList();
         var busyStudents = new List<(int Id, DateTime Start, DateTime End)>();
         var busyRooms = new List<(int Id, DateTime Start, DateTime End)>();
+        var busyLecturers = new List<(int Id, DateTime Start, DateTime End)>();
         var unplaced = new List<string>();
         foreach (var course in courses)
         {
@@ -42,6 +46,8 @@ public class ExamPlanningService(AppDbContext db)
             {
                 var start = CampusClock.ToUtc(localStart);
                 var end = start.AddMinutes(term.SinavSuresiDakika);
+                if (busyLecturers.Any(x => x.Id == course.AkademisyenId && ScheduleRules.DateTimesOverlap(start, end, x.Start, x.End)) ||
+                    publishedLecturerExams.Any(x => x.lecturerId == course.AkademisyenId && ScheduleRules.DateTimesOverlap(start, end, x.Baslangic, x.Bitis))) continue;
                 if (ids.Any(id => busyStudents.Any(x => x.Id == id && ScheduleRules.DateTimesOverlap(start, end, x.Start, x.End)) ||
                                   published.Any(x => x.StudentId == id && ScheduleRules.DateTimesOverlap(start, end, x.Baslangic, x.Bitis)))) continue;
                 var freeRooms = rooms.Where(r => !busyRooms.Any(x => x.Id == r.Id && ScheduleRules.DateTimesOverlap(start, end, x.Start, x.End)) &&
@@ -60,6 +66,7 @@ public class ExamPlanningService(AppDbContext db)
                     if (offset == ids.Length) break;
                 }
                 busyStudents.AddRange(ids.Select(id => (id, start, end)));
+                busyLecturers.Add((course.AkademisyenId, start, end));
                 placed = true;
                 break;
             }
@@ -100,6 +107,18 @@ public class ExamPlanningService(AppDbContext db)
     {
         var exams = await db.ExamSessions.Include(x => x.Koltuklar).ThenInclude(x => x.Room).Where(x => x.Durum == "Taslak").ToListAsync(ct);
         if (exams.Count == 0) return (false, "Yayınlanacak taslak sınav bulunamadı.");
+        var lecturerIds = await db.Courses.AsNoTracking().Where(x => exams.Select(exam => exam.CourseId).Contains(x.Id))
+            .Select(x => new { x.Id, x.AkademisyenId }).ToDictionaryAsync(x => x.Id, x => x.AkademisyenId, ct);
+        var otherLecturerExams = await db.ExamSessions.AsNoTracking().Include(x => x.Course)
+            .Where(x => x.Durum == "Yayında").Select(x => new { lecturerId = x.Course!.AkademisyenId, x.Baslangic, x.Bitis }).ToListAsync(ct);
+        for (var first = 0; first < exams.Count; first++)
+        for (var second = first + 1; second < exams.Count; second++)
+            if (lecturerIds.GetValueOrDefault(exams[first].CourseId) == lecturerIds.GetValueOrDefault(exams[second].CourseId) &&
+                ScheduleRules.DateTimesOverlap(exams[first].Baslangic, exams[first].Bitis, exams[second].Baslangic, exams[second].Bitis))
+                return (false, "Aynı akademisyenin sınavları çakışıyor; plan yayınlanmadı.");
+        if (exams.Any(exam => otherLecturerExams.Any(other => lecturerIds.GetValueOrDefault(exam.CourseId) == other.lecturerId &&
+            ScheduleRules.DateTimesOverlap(exam.Baslangic, exam.Bitis, other.Baslangic, other.Bitis))))
+            return (false, "Akademisyen sınavı daha önce yayımlanmış bir sınavla çakışıyor; plan yayınlanmadı.");
         foreach (var exam in exams)
         {
             if (exam.Koltuklar.GroupBy(x => x.StudentId).Any(x => x.Count() != 1) ||

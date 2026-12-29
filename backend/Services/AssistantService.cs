@@ -90,19 +90,54 @@ public class AssistantService(AppDbContext db, IHttpClientFactory clients, IConf
         {
             var courses = await db.Enrollments.AsNoTracking().Where(x => x.StudentId == userId).Include(x => x.Course)
                 .ThenInclude(x => x!.Saatler).ThenInclude(x => x.Room).ToListAsync(ct);
-            var seats = await db.ExamSeats.AsNoTracking().Where(x => x.StudentId == userId && x.ExamSession!.Durum == "Yayında")
-                .Include(x => x.ExamSession).ThenInclude(x => x!.Course).Include(x => x.Room).ToListAsync(ct);
+            var courseIds = courses.Select(x => x.CourseId).ToArray();
+            var studentExams = await db.ExamSessions.AsNoTracking().Where(x => courseIds.Contains(x.CourseId) && x.Durum == "Yayında")
+                .Include(x => x.Course).Include(x => x.Koltuklar).ThenInclude(x => x.Room).OrderBy(x => x.Baslangic).ToListAsync(ct);
+            var studentTerm = await db.TermSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+            var scheduledDays = courses.SelectMany(x => x.Course!.Saatler).Select(x => ScheduleRules.NormalizeDay(x.Gun)).ToHashSet(StringComparer.Ordinal);
+            var freeDays = new[] { "Pzt", "Sal", "Çar", "Per", "Cum" }.Where(day => !scheduledDays.Contains(day));
             return "Öğrenci. Kendi dersleri: " + string.Join("; ", courses.Select(x => $"{x.Course!.Kod} {x.Course.Ad} {string.Join(", ", x.Course.Saatler.Select(s => $"{s.Gun} {s.Baslangic}-{s.Bitis} {s.Room?.Ad}"))}")) +
-                ". Kendi yayınlanmış sınavları: " + string.Join("; ", seats.Select(x => $"{x.ExamSession!.Course!.Kod} {CampusClock.FromUtc(x.ExamSession.Baslangic):dd.MM.yyyy HH:mm} {x.Room!.Ad}, sıra {x.SiraNo}"));
+                ". Kendi yayınlanmış sınavları: " + string.Join("; ", studentExams.Select(exam => {
+                    var seat = exam.Koltuklar.FirstOrDefault(x => x.StudentId == userId);
+                    return $"{exam.Course!.Kod} {CampusClock.FromUtc(exam.Baslangic):dd.MM.yyyy HH:mm}-{CampusClock.FromUtc(exam.Bitis):HH:mm}; salon {seat?.Room?.Ad ?? "henüz atanmadı"}; sıra {seat?.SiraNo.ToString() ?? "henüz atanmadı"}";
+                })) + $". Haftalık boş hafta içi günleri: {string.Join(", ", freeDays)}. Ders seçim tarihleri: {studentTerm?.SecimBaslangic:dd.MM.yyyy} - {studentTerm?.SecimBitis:dd.MM.yyyy}.";
         }
         if (role == "Akademisyen")
         {
-            var courses = await db.Courses.AsNoTracking().Where(x => x.AkademisyenId == userId).Include(x => x.Kayitlar).ToListAsync(ct);
-            return "Akademisyen. Kendi dersleri: " + string.Join("; ", courses.Select(x => $"{x.Kod} {x.Ad} kayıt {x.Kayitlar.Count}/{x.Kontenjan}"));
+            var courses = await db.Courses.AsNoTracking().Where(x => x.AkademisyenId == userId)
+                .Include(x => x.Kayitlar).ThenInclude(x => x.Student).ToListAsync(ct);
+            var courseIds = courses.Select(x => x.Id).ToArray();
+            var preferences = await db.ExamPreferences.AsNoTracking().Where(x => x.LecturerId == userId && courseIds.Contains(x.CourseId)).ToListAsync(ct);
+            var lecturerExams = await db.ExamSessions.AsNoTracking().Where(x => courseIds.Contains(x.CourseId) && x.Durum == "Yayında")
+                .Include(x => x.Course).Include(x => x.Koltuklar).ThenInclude(x => x.Room).OrderBy(x => x.Baslangic).ToListAsync(ct);
+            return "Akademisyen. Kendi dersleri ve sınıf listeleri: " + string.Join("; ", courses.Select(x =>
+                $"{x.Kod} {x.Ad} kayıt {x.Kayitlar.Count}/{x.Kontenjan}; öğrenciler: {(x.Kayitlar.Count == 0 ? "henüz kayıtlı öğrenci yok" : string.Join(", ", x.Kayitlar.Where(e => e.Student != null).Select(e => $"{e.Student!.AdSoyad} ({e.Student.OgrenciNo})")))}")) +
+                ". Kayıtlı sınav tercihleri: " + string.Join("; ", preferences.Select(x => $"ders {x.CourseId}: gün {x.TercihEdilenGun}; oturum {x.TercihEdilenSaat}; not {x.TercihMetni}")) +
+                ". Yayınlanmış sınavlar: " + string.Join("; ", lecturerExams.Select(x => $"{x.Course!.Kod} {CampusClock.FromUtc(x.Baslangic):dd.MM.yyyy HH:mm}-{CampusClock.FromUtc(x.Bitis):HH:mm}; salonlar {string.Join(", ", x.Koltuklar.Select(s => s.Room!.Ad).Distinct())}"));
         }
         var count = await db.Courses.CountAsync(ct);
         var students = await db.Users.CountAsync(x => x.Rol == "Ogrenci" && x.Aktif, ct);
+        var inactive = await db.Users.CountAsync(x => !x.Aktif, ct);
+        var lecturers = await db.Users.CountAsync(x => x.Rol == "Akademisyen" && x.Aktif, ct);
+        var testUsers = await db.Users.CountAsync(x => x.Rol == "Test", ct);
+        var totalUsers = await db.Users.CountAsync(ct);
+        var activeUsers = await db.Users.CountAsync(x => x.Aktif, ct);
         var rooms = await db.Rooms.AsNoTracking().ToListAsync(ct);
-        return $"Yönetici. Ders sayısı: {count}; etkin öğrenci sayısı: {students}; salonlar: {string.Join(", ", rooms.Select(x => $"{x.Ad} ({x.Kapasite})"))}.";
+        var adminExams = await db.ExamSessions.AsNoTracking().Include(x => x.Course).Include(x => x.Koltuklar)
+            .Where(x => x.Durum == "Taslak" || x.Durum == "Yayında").ToListAsync(ct);
+        var conflicts = new List<string>();
+        for (var i = 0; i < adminExams.Count; i++)
+        for (var j = i + 1; j < adminExams.Count; j++)
+        {
+            var first = adminExams[i]; var second = adminExams[j];
+            if (!ScheduleRules.DateTimesOverlap(first.Baslangic, first.Bitis, second.Baslangic, second.Bitis)) continue;
+            var reasons = new List<string>();
+            if (first.Course!.AkademisyenId == second.Course!.AkademisyenId) reasons.Add("aynı akademisyen");
+            if (first.Koltuklar.Any(seat => second.Koltuklar.Any(other => other.StudentId == seat.StudentId))) reasons.Add("aynı öğrenci");
+            if (first.Koltuklar.Any(seat => second.Koltuklar.Any(other => other.RoomId == seat.RoomId))) reasons.Add("aynı salon");
+            if (reasons.Count > 0) conflicts.Add($"{first.Course.Kod} - {second.Course.Kod}: {string.Join(", ", reasons)}");
+        }
+        var term = await db.TermSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        return $"Yönetici. Ders: {count}; tüm hesaplar: {totalUsers}; etkin hesap: {activeUsers}; devre dışı hesap: {inactive}; etkin öğrenci: {students}; etkin akademisyen: {lecturers}; test rolündeki hesap: {testUsers}; sınav planı durumu: {string.Join(", ", adminExams.GroupBy(x => x.Durum).Select(group => $"{group.Key} {group.Count()}"))}; sınav çakışma sayısı: {conflicts.Count}; çakışma ayrıntıları: {string.Join("; ", conflicts.Take(10))}; ders seçim tarihleri: {term?.SecimBaslangic:dd.MM.yyyy}-{term?.SecimBitis:dd.MM.yyyy}; salonlar: {string.Join(", ", rooms.Select(x => $"{x.Ad} ({x.Kapasite})"))}.";
     }
 }

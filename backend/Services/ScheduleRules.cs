@@ -29,7 +29,7 @@ public static class ScheduleRules
         {
             "pzt" or "pazartesi" => "Pzt",
             "sal" or "salı" or "sali" => "Sal",
-            "çar" or "car" or "çarşamba" or "carsamba" => "Car",
+            "çar" or "car" or "çarşamba" or "carsamba" => "Çar",
             "per" or "perşembe" or "persembe" => "Per",
             "cum" or "cuma" => "Cum",
             "cts" or "cumartesi" => "Cts",
@@ -42,7 +42,7 @@ public static class ScheduleRules
     {
         DayOfWeek.Monday => "Pzt",
         DayOfWeek.Tuesday => "Sal",
-        DayOfWeek.Wednesday => "Car",
+        DayOfWeek.Wednesday => "Çar",
         DayOfWeek.Thursday => "Per",
         DayOfWeek.Friday => "Cum",
         DayOfWeek.Saturday => "Cts",

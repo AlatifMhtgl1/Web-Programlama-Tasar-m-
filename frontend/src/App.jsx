@@ -15,7 +15,7 @@ import "./dashboard.css";
 
 function Protected({ user, roles, children }) {
   if (!user) return <Navigate to="/login" replace />;
-  if (roles && !roles.includes(user.rol)) return <main className="mx-auto mt-12 max-w-2xl rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-800">Bu sayfaya erişim yetkiniz bulunmamaktadır (403).</main>;
+  if (roles && !roles.includes(user.rol)) return <Navigate to={dashboardPath(user.rol)} replace />;
   return children;
 }
 
@@ -34,6 +34,21 @@ export default function App() {
     }).finally(() => setChecking(false));
   }, []);
 
+  useEffect(() => {
+    const syncSession = (event) => {
+      if (event.type === "auth:logout" || (event.key === "token" && event.newValue === null)) {
+        setUser(null);
+        return;
+      }
+      if (event.key === "user" && event.newValue) {
+        try { setUser(JSON.parse(event.newValue)); } catch { setUser(null); }
+      }
+    };
+    window.addEventListener("storage", syncSession);
+    window.addEventListener("auth:logout", syncSession);
+    return () => { window.removeEventListener("storage", syncSession); window.removeEventListener("auth:logout", syncSession); };
+  }, []);
+
   const logout = () => { localStorage.removeItem("token"); localStorage.removeItem("user"); setUser(null); };
   if (checking) return <div className="grid min-h-screen place-items-center text-sm text-slate-500">Oturum denetleniyor…</div>;
   return (
@@ -48,7 +63,7 @@ export default function App() {
         <Route path="/admin" element={<Protected user={user} roles={["Admin"]}><AdminPage user={user} /></Protected>} />
         <Route path="/test" element={<Protected user={user} roles={["Test"]}><TestPage onLogin={setUser} /></Protected>} />
         <Route path="/assistant" element={<Protected user={user} roles={["Ogrenci", "Akademisyen", "Admin"]}><AssistantPage user={user} /></Protected>} />
-        <Route path="*" element={<Navigate to={user ? dashboardPath(user.rol) : "/"} replace />} />
+        <Route path="*" element={<main className="dashboard-page"><section className="dashboard-panel"><div className="dashboard-panel-body"><div className="empty-state"><strong>Sayfa bulunamadı (404)</strong><span>Adres değişmiş veya sayfa kaldırılmış olabilir.</span><a className="course-filter active" href={user ? dashboardPath(user.rol) : "/"}>Ana sayfaya dön</a></div></div></section></main>} />
       </Routes>
     </BrowserRouter>
   );

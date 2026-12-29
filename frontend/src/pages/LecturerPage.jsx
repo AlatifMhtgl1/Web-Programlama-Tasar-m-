@@ -20,6 +20,7 @@ export default function LecturerPage({ user }) {
   const [hata, setHata] = useState(false);
   const [yukleniyor, setYukleniyor] = useState(true);
   const [tercihKaydediliyor, setTercihKaydediliyor] = useState(false);
+  const [tercihTaslaklari, setTercihTaslaklari] = useState({});
 
   useEffect(() => {
     let active = true;
@@ -56,21 +57,21 @@ export default function LecturerPage({ user }) {
         if (active) setYukleniyor(false);
       }
     };
-    yukle();
-    return () => { active = false; };
+    void yukle();
+    window.addEventListener("focus", yukle);
+    return () => { active = false; window.removeEventListener("focus", yukle); };
   }, []);
 
   const seciliDers = dersler.find((ders) => ders.id === seciliDersId) || dersler[0];
+  const tercihKilitle = sinavlar.some((exam) => !exam.gozetmenMi && exam.dersKod === seciliDers?.kod);
   const toplamOgrenci = dersler.reduce((sum, ders) => sum + (ders.ogrenciler || []).length, 0);
   const filteredRoster = useMemo(() => (seciliDers?.ogrenciler || []).filter((ogrenci) =>
-    `${ogrenci.adSoyad} ${ogrenci.ogrenciNo || ""}`.toLocaleLowerCase("tr-TR").includes(ogrenciArama.toLocaleLowerCase("tr-TR"))), [seciliDers, ogrenciArama]);
+    `${ogrenci.adSoyad} ${ogrenci.ogrenciNo || ""}`.toLocaleLowerCase("tr-TR").includes(ogrenciArama.trim().toLocaleLowerCase("tr-TR"))), [seciliDers, ogrenciArama]);
 
   const handleTercihGonder = async (event) => {
     event.preventDefault();
     setMesaj(""); setHata(false);
-    if (!tercihDersId || (!tercihMetni.trim() && !tercihGunleri.length && !tercihOturumlari.length)) {
-      setMesaj("Bir ders seçin ve en az bir gün, oturum veya ek not belirtin."); setHata(true); return;
-    }
+    if (!tercihDersId) { setMesaj("Önce bir ders seçin."); setHata(true); return; }
     setTercihKaydediliyor(true);
     try {
       await http.post("/lecturer/exam-preference", {
@@ -103,7 +104,7 @@ export default function LecturerPage({ user }) {
 
   const rosterIndir = () => {
     if (!seciliDers) return;
-    const rows = [["Öğrenci No", "Ad Soyad"], ...(seciliDers.ogrenciler || []).map((ogrenci) => [ogrenci.ogrenciNo || "", ogrenci.adSoyad])];
+    const rows = [["Öğrenci No", "Ad Soyad"], ...filteredRoster.map((ogrenci) => [ogrenci.ogrenciNo || "", ogrenci.adSoyad])];
     const csv = `\uFEFF${rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n")}`;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -124,7 +125,7 @@ export default function LecturerPage({ user }) {
           <small>AKADEMİK DÖNEM</small>
           <strong>{dersler.length} aktif ders</strong>
           <span>{sinavlar.length ? `${sinavlar.length} yayınlanmış sınav göreviniz bulunuyor.` : "Dersleriniz ve sınav süreçleriniz burada görünür."}</span>
-          <div style={{ marginTop: 13 }}><span className="dashboard-status">Paneliniz güncel</span></div>
+          <div style={{ marginTop: 13 }}><span className="dashboard-status">{yukleniyor ? "Veriler yükleniyor" : hata ? "Veri alınamadı" : "Panel güncel"}</span></div>
         </aside>
       </header>
 
@@ -154,7 +155,7 @@ export default function LecturerPage({ user }) {
                 {seciliDers && <div style={{ marginTop: 18 }}>
                   <div className="dashboard-panel-header" style={{ padding: "0 0 13px", border: 0 }}>
                     <div><h2>{seciliDers.kod} sınıf listesi</h2><p>{(seciliDers.ogrenciler || []).length} / {seciliDers.kontenjan} öğrenci</p></div>
-                    <button className="course-filter" type="button" onClick={rosterIndir}><ArrowDownToLine size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />CSV indir</button>
+                    <button className="course-filter" type="button" disabled={!seciliDers.ogrenciler?.length} onClick={rosterIndir}><ArrowDownToLine size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />CSV indir</button>
                   </div>
                   <label className="course-search" style={{ display: "block", marginBottom: 12 }}><Search size={16} /><input value={ogrenciArama} onChange={(event) => setOgrenciArama(event.target.value)} placeholder="Öğrenci adı veya numarası ara" aria-label="Öğrenci listesinde ara" /></label>
                   {filteredRoster.length ? <div className="lecturer-roster">{filteredRoster.map((ogrenci) => <div className="lecturer-roster-row" key={ogrenci.id}><b>{ogrenci.adSoyad}</b><span>{ogrenci.ogrenciNo || "Öğrenci numarası yok"}</span></div>)}</div> : <div className="empty-state"><Users size={22} /><strong>{ogrenciArama ? "Eşleşen öğrenci yok" : "Bu derste henüz kayıt yok"}</strong><span>Listeye yeni kayıt geldikçe burada görünür.</span></div>}
@@ -168,13 +169,16 @@ export default function LecturerPage({ user }) {
             <div className="dashboard-panel-body">
               <form onSubmit={handleTercihGonder} className="lecturer-preference-form">
                 <label>Ders seçin<select value={tercihDersId} onChange={(event) => {
+                  setTercihTaslaklari((current) => ({ ...current, [tercihDersId]: { preference: tercihMetni, preferredDays: tercihGunleri, preferredSessions: tercihOturumlari } }));
                   const saved = tercihler[event.target.value];
+                  const draft = tercihTaslaklari[event.target.value];
                   setTercihDersId(event.target.value);
-                  setTercihMetni(saved?.preference || "");
-                  setTercihGunleri(saved?.preferredDays || []);
-                  setTercihOturumlari(saved?.preferredSessions || []);
-                }} disabled={!dersler.length}>{dersler.map((ders) => <option key={ders.id} value={ders.id}>{ders.kod} · {ders.ad}{tercihler[ders.id] ? " · tercih kayıtlı" : ""}</option>)}</select></label>
-                <fieldset className="lecturer-preference-options">
+                  setTercihMetni(draft?.preference ?? saved?.preference ?? "");
+                  setTercihGunleri(draft?.preferredDays ?? saved?.preferredDays ?? []);
+                  setTercihOturumlari(draft?.preferredSessions ?? saved?.preferredSessions ?? []);
+                }} disabled={!dersler.length || tercihKilitle}>{dersler.map((ders) => <option key={ders.id} value={ders.id}>{ders.kod} · {ders.ad}{tercihler[ders.id] ? " · tercih kayıtlı" : ""}</option>)}</select></label>
+                {tercihKilitle && <small role="status">Sınav planı yayımlandı. Bu dersin tercihi artık değiştirilemez.</small>}
+                <fieldset className="lecturer-preference-options" disabled={tercihKilitle}>
                   <legend>Öncelik vermek istediğiniz günler</legend>
                   <div className="preference-chips">
                     {tercihSecenekleri.days.map((day) => <button
@@ -187,7 +191,7 @@ export default function LecturerPage({ user }) {
                   </div>
                   <small>Gün seçmezseniz tüm günler eşit değerlendirilir.</small>
                 </fieldset>
-                <fieldset className="lecturer-preference-options">
+                <fieldset className="lecturer-preference-options" disabled={tercihKilitle}>
                   <legend>Öncelik vermek istediğiniz oturumlar</legend>
                   <div className="preference-chips">
                     {tercihSecenekleri.sessions.map((session) => <button
@@ -201,13 +205,13 @@ export default function LecturerPage({ user }) {
                   {tercihSecenekleri.sessions.length === 0 && <small>Dönem için sınav oturumu tanımlanmamış.</small>}
                   <small>Seçimler planlamada öncelik sağlar; salon veya öğrenci çakışması varsa başka uygun oturum seçilebilir.</small>
                 </fieldset>
-                <label>Planlama ekibine ek not (isteğe bağlı)<textarea maxLength={250} value={tercihMetni} onChange={(event) => setTercihMetni(event.target.value)} placeholder="Örn. Gün içinde ders verdiğim saatleri de dikkate alın." /></label>
+                <label>Planlama ekibine ek not (isteğe bağlı)<textarea disabled={tercihKilitle} maxLength={250} value={tercihMetni} onChange={(event) => setTercihMetni(event.target.value)} placeholder="Örn. Gün içinde ders verdiğim saatleri de dikkate alın." /></label>
                 <small className="lecturer-preference-status">
                   {tercihler[tercihDersId]
                     ? `Kayıtlı tercihiniz · Son güncelleme ${new Date(tercihler[tercihDersId].updatedAt).toLocaleString("tr-TR")}`
                     : "Bu ders için henüz kaydedilmiş bir tercihiniz yok."}
                 </small>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}><small style={{ color: "#8b97a8" }}>{tercihMetni.length}/250 karakter</small><button className="dashboard-primary-button" disabled={!dersler.length || tercihKaydediliyor} type="submit"><CheckCircle2 size={15} />{tercihKaydediliyor ? "Kaydediliyor…" : "Tercihi kaydet"}</button></div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}><small style={{ color: "#8b97a8" }}>{tercihMetni.length}/250 karakter</small><button className="dashboard-primary-button" disabled={!dersler.length || tercihKaydediliyor || tercihKilitle} type="submit"><CheckCircle2 size={15} />{tercihKaydediliyor ? "Kaydediliyor…" : "Tercihi kaydet"}</button></div>
               </form>
             </div>
           </section>

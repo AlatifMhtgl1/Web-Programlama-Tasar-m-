@@ -61,6 +61,7 @@
 }
 
 .dashboard-hero-copy { max-width: 740px; }
+.dashboard-hero-copy h1 { overflow-wrap: anywhere; }
 .dashboard-eyebrow {
   display: inline-flex;
   align-items: center;
@@ -490,4 +491,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dashboard-hero *, .dashboard-page *, .app-navbar * { scroll-behavior: auto; transition-duration: .01ms !important; }
+}
+
+@media print {
+  body:has(.student-schedule-panel) * { visibility: hidden !important; }
+  body:has(.student-schedule-panel) .student-schedule-panel,
+  body:has(.student-schedule-panel) .student-schedule-panel * { visibility: visible !important; }
+  body:has(.student-schedule-panel) .student-schedule-panel { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0 !important; box-shadow: none !important; }
+  body:has(.student-schedule-panel) .student-schedule-panel .dashboard-panel-header > div:last-child { display: none !important; }
+  body:has(.student-schedule-panel) .student-schedule-grid { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
 }

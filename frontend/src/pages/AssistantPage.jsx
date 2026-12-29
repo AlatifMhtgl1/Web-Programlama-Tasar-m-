@@ -56,6 +56,26 @@ function historyToMessages(entries) {
   ]);
 }
 
+function renderInlineMarkdown(text) {
+  return String(text).split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g).filter(Boolean).map((part, index) => {
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("*") && part.endsWith("*")) return <em key={index}>{part.slice(1, -1)}</em>;
+    return part;
+  });
+}
+
+function renderMarkdown(value) {
+  return String(value || "").split(/\r?\n/).map((line, index) => {
+    const heading = line.match(/^#{1,3}\s+(.+)$/);
+    if (heading) return <h4 key={index}>{renderInlineMarkdown(heading[1])}</h4>;
+    const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+    if (bullet) return <div className="assistant-markdown-list-item" key={index}>• {renderInlineMarkdown(bullet[1])}</div>;
+    if (!line.trim()) return <br key={index} />;
+    return <p key={index}>{renderInlineMarkdown(line)}</p>;
+  });
+}
+
 export default function AssistantPage({ user }) {
   const [soru, setSoru] = useState("");
   const [yukleniyor, setYukleniyor] = useState(false);
@@ -133,7 +153,7 @@ export default function AssistantPage({ user }) {
   };
 
   const selectPrompt = (prompt) => {
-    setSoru(prompt);
+    setSoru((current) => current.trim() ? `${current.trimEnd()}\n\n${prompt}`.slice(0, 1000) : prompt);
     composerRef.current?.focus();
   };
 
@@ -144,6 +164,7 @@ export default function AssistantPage({ user }) {
   };
 
   const clearConversationView = () => {
+    if (!window.confirm("Sohbet geçmişini bu ekrandan temizlemek istiyor musun? Kayıtlı geçmiş silinmez; daha sonra yeniden yüklenebilir.")) return;
     try {
       localStorage.setItem(clearedAtKey, String(Date.now()));
       setMesajlar([]);
@@ -218,7 +239,7 @@ export default function AssistantPage({ user }) {
                       <strong>{message.kim === "ben" ? "Sen" : message.hata ? "Bağlantı bilgisi" : "Kampüs Asistanı"}</strong>
                       <time>{formatTime(message.createdAt)}</time>
                     </div>
-                    <p>{message.metin}</p>
+                    <div className="assistant-message-markdown">{renderMarkdown(message.metin)}</div>
                     {message.kim === "bot" && !message.hata && <button type="button" className="assistant-copy-button" onClick={() => copyAnswer(message)} aria-label="Yanıtı kopyala">
                       {kopyalananId === message.id ? <Check size={13} /> : <Clipboard size={13} />}
                       {kopyalananId === message.id ? "Kopyalandı" : "Yanıtı kopyala"}

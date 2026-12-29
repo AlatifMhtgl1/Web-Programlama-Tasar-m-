@@ -19,7 +19,7 @@ public class LecturerController(AppDbContext db) : ControllerBase
     [
         ("Pzt", "Pazartesi"),
         ("Sal", "Salı"),
-        ("Car", "Çarşamba"),
+        ("Çar", "Çarşamba"),
         ("Per", "Perşembe"),
         ("Cum", "Cuma"),
         ("Cts", "Cumartesi"),
@@ -128,7 +128,18 @@ public class LecturerController(AppDbContext db) : ControllerBase
         var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var course = await db.Courses.FirstOrDefaultAsync(x => x.Id == request.CourseId && x.AkademisyenId == id, cancellationToken);
         if (course is null) return NotFound(new { message = "Bu ders size ait değil veya bulunamadı." });
+        if (await db.ExamSessions.AnyAsync(x => x.CourseId == course.Id && x.Durum == "Yayında", cancellationToken))
+            return Conflict(new { message = "Sınav programı yayımlandı; bu dersin sınav tercihi artık değiştirilemez." });
         var preference = await db.ExamPreferences.FirstOrDefaultAsync(x => x.CourseId == course.Id && x.LecturerId == id, cancellationToken);
+        if (note.Length == 0 && days.Count == 0 && sessions.Count == 0)
+        {
+            if (preference is not null)
+            {
+                db.ExamPreferences.Remove(preference);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            return Ok(new { message = "Sınav tercihi temizlendi." });
+        }
         if (preference is null)
         {
             db.ExamPreferences.Add(new ExamPreference

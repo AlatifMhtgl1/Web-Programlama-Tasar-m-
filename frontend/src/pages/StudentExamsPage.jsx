@@ -34,9 +34,10 @@ export default function StudentExamsPage({ user }) {
     const events = sortedExams.map((exam) => {
       const start = examDate(exam);
       if (!start) return "";
-      const end = new Date(start.getTime() + 90 * 60000);
-      const stamp = (date) => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}T${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}00`;
-      return ["BEGIN:VEVENT", `UID:kampusakisi-${exam.id}-${stamp(start)}@kampusakisi`, `DTSTART;TZID=Europe/Istanbul:${stamp(start)}`, `DTEND;TZID=Europe/Istanbul:${stamp(end)}`, `SUMMARY:${icsEscape(`${exam.dersKod} · ${exam.dersAd} sınavı`)}`, `LOCATION:${icsEscape(`${exam.salon || exam.salonlar || ""} · sıra ${exam.siraNo || ""}`)}`, "END:VEVENT"].join("\r\n");
+      const exactStart = exam.baslangicUtc ? new Date(exam.baslangicUtc) : start;
+      const exactEnd = exam.bitisUtc ? new Date(exam.bitisUtc) : new Date(start.getTime() + (Number(exam.suresiDakika) || 90) * 60000);
+      const stamp = (date) => `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}T${String(date.getUTCHours()).padStart(2, "0")}${String(date.getUTCMinutes()).padStart(2, "0")}${String(date.getUTCSeconds()).padStart(2, "0")}Z`;
+      return ["BEGIN:VEVENT", `UID:kampusakisi-${exam.id}-${stamp(exactStart)}@kampusakisi`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(exactStart)}`, `DTEND:${stamp(exactEnd)}`, `SUMMARY:${icsEscape(`${exam.dersKod} · ${exam.dersAd} sınavı`)}`, `LOCATION:${icsEscape(`${exam.salon || exam.salonlar || ""}${exam.siraNo ? ` · sıra ${exam.siraNo}` : ""}`)}`, "END:VEVENT"].join("\r\n");
     }).filter(Boolean);
     const blob = new Blob([`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//KampusAkis//Sinav Takvimi//TR\r\nCALSCALE:GREGORIAN\r\n${events.join("\r\n")}\r\nEND:VCALENDAR`], { type: "text/calendar;charset=utf-8" });
     const url = URL.createObjectURL(blob); const link = document.createElement("a");
@@ -47,7 +48,7 @@ export default function StudentExamsPage({ user }) {
     <main className="dashboard-page student-dashboard">
       <header className="dashboard-hero student-hero">
         <div className="dashboard-hero-copy"><div className="dashboard-eyebrow">SINAV MERKEZİ</div><h1>Hazırlığın planlı,<br />takvimin yanında.</h1><p>{firstName}, yayınlanan sınavlarını, salonunu ve sıra numaranı tek ekranda takip et.</p></div>
-        <aside className="dashboard-hero-side"><small>YAYINLANAN PROGRAM</small><strong>{sinavlar.length} sınav oturumu</strong><span>{nextExam ? `${nextExam.dersKod} sınavına ${daysRemaining === 0 ? "bugün" : `${daysRemaining} gün`} kaldı.` : "Yeni program yayınlandığında burada göreceksin."}</span><div style={{ marginTop: 13 }}><span className="dashboard-status">Sınav takvimi hazır</span></div></aside>
+        <aside className="dashboard-hero-side"><small>YAYINLANAN PROGRAM</small><strong>{sinavlar.length} sınav oturumu</strong><span>{nextExam ? `${nextExam.dersKod} sınavına ${daysRemaining === 0 ? "bugün" : `${daysRemaining} gün`} kaldı.` : sinavlar.length ? "Yayınlanmış sınavlarının tümü tamamlandı." : "Henüz yayınlanmış sınav bulunmuyor."}</span><div style={{ marginTop: 13 }}><span className="dashboard-status">{yukleniyor ? "Takvim yükleniyor" : sinavlar.length ? "Sınav takvimi hazır" : "Program bekleniyor"}</span></div></aside>
       </header>
 
       <section className="dashboard-kpi-grid" aria-label="Sınav özeti">
@@ -59,7 +60,7 @@ export default function StudentExamsPage({ user }) {
 
       {hata && <div className="dashboard-feedback error">{hata}</div>}
       <section className="dashboard-panel">
-        <div className="dashboard-panel-header"><div><h2>Sınav programım</h2><p>Her sınav için tarih, oturum, salon ve sıra numarası</p></div><button type="button" className="course-filter active" onClick={takvimIndir} disabled={!sinavlar.length}><ArrowDownToLine size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />Takvime aktar</button></div>
+        <div className="dashboard-panel-header"><div><h2>Sınav programım</h2><p>Her sınav için tarih, oturum, salon ve sıra numarası</p></div><button type="button" className="course-filter active" onClick={takvimIndir} disabled={yukleniyor || !sinavlar.length}><ArrowDownToLine size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />Takvime aktar</button></div>
         {yukleniyor ? <div className="empty-state"><CalendarDays size={24} /><strong>Sınav takvimin yükleniyor</strong><span>Yayınlanan programı getiriyoruz.</span></div> : sortedExams.length === 0 ? <div className="empty-state"><ClipboardList size={24} /><strong>Henüz yayınlanmış sınav yok</strong><span>Admin sınav programını yayınladığında tüm bilgiler bu ekranda listelenecek.</span></div> : <div className="exam-card-grid" style={{ padding: 18 }}>
           {sortedExams.map((exam, index) => <article className="exam-card" key={`${exam.id}-${exam.siraNo}`}><div className="exam-date-tile"><b>{exam.tarih?.split(".")[0] || "—"}</b><span>{exam.tarih?.split(".")[1] || "Tarih"}</span></div><div><div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><h3>{exam.dersKod} · {exam.dersAd}</h3>{index === 0 && nextExam && <span className="course-state enrolled">Yaklaşan</span>}</div><p><Clock3 size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />{exam.tarih} · {exam.saat}<br /><MapPin size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />{exam.salon}</p><span className="exam-seat-badge">Sıra numaranız: {exam.siraNo}</span></div></article>)}
         </div>}

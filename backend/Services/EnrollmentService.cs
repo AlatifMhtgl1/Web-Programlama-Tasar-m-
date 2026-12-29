@@ -54,7 +54,28 @@ public class EnrollmentService(AppDbContext db)
                 }
             }
 
+            var publishedExam = await db.ExamSessions.Include(x => x.Koltuklar).ThenInclude(x => x.Room)
+                .Where(x => x.CourseId == courseId && x.Durum == "Yayında")
+                .FirstOrDefaultAsync(cancellationToken);
+            ExamSeat? newExamSeat = null;
+            if (publishedExam is not null)
+            {
+                var currentExamSeats = await db.ExamSeats.Include(x => x.ExamSession)
+                    .Where(x => x.StudentId == studentId && x.ExamSession!.Durum == "Yayında")
+                    .Select(x => new { x.ExamSession!.Baslangic, x.ExamSession.Bitis }).ToListAsync(cancellationToken);
+                if (currentExamSeats.Any(x => ScheduleRules.DateTimesOverlap(publishedExam.Baslangic, publishedExam.Bitis, x.Baslangic, x.Bitis)))
+                    return new(false, 409, "Yayımlanmış sınav programında bu dersin sınavı mevcut sınavlarınızla çakışıyor; ders kaydı yapılamaz.");
+
+                var room = publishedExam.Koltuklar.GroupBy(x => x.RoomId)
+                    .Select(group => new { Room = group.First().Room!, Count = group.Count(), LastSeat = group.Max(x => x.SiraNo) })
+                    .FirstOrDefault(group => group.Count < group.Room.Kapasite);
+                if (room is null)
+                    return new(false, 409, "Bu dersin yayımlanmış sınav salonlarında boş koltuk kalmadı; yöneticiyle iletişime geçin.");
+                newExamSeat = new ExamSeat { ExamSessionId = publishedExam.Id, StudentId = studentId, RoomId = room.Room.Id, SiraNo = room.LastSeat + 1 };
+            }
+
             db.Enrollments.Add(new Enrollment { StudentId = studentId, CourseId = courseId });
+            if (newExamSeat is not null) db.ExamSeats.Add(newExamSeat);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return new(true, 200, "Derse kayıt olundu.");

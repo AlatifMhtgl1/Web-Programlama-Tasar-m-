@@ -21,6 +21,7 @@ http.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem("token");
       localStorage.removeItem("user");
+      window.dispatchEvent(new Event("auth:logout"));
       if (window.location.pathname !== "/login") {
         window.location.href = "/login";
       }

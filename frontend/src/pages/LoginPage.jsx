@@ -15,6 +15,14 @@ export default function LoginPage({ onLogin }) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
+  const changeMode = (nextMode) => {
+    setMode(nextMode);
+    setPassword("");
+    setShowPassword(false);
+    setError("");
+    setInfo("");
+  };
+
   const goToRole = (role) => navigate(dashboardPath(role));
   const signIn = async (loginEmail = email, loginPassword = password) => {
     setBusy(true); setError(""); setInfo("");
@@ -22,7 +30,7 @@ export default function LoginPage({ onLogin }) {
       const { data } = await http.post(mode === "login" ? "/auth/login" : "/auth/register", mode === "login"
         ? { email: loginEmail.trim(), password: loginPassword }
         : { adSoyad: name.trim(), email: loginEmail.trim(), password: loginPassword });
-      if (mode === "register") { setMode("login"); setInfo("Hesap oluşturuldu. E-posta ve şifrenizle giriş yapabilirsiniz."); return; }
+      if (mode === "register") { changeMode("login"); setInfo("Hesap oluşturuldu. E-posta ve şifrenizle giriş yapabilirsiniz."); return; }
       localStorage.setItem("token", data.token);
       localStorage.setItem("user", JSON.stringify(data.user));
       onLogin(data.user); goToRole(data.user.rol);
@@ -81,8 +89,8 @@ export default function LoginPage({ onLogin }) {
             <p>{mode === "login" ? "Akademik yolculuğunuza kaldığınız yerden devam edin." : "Yeni hesabınız otomatik öğrenci rolüyle açılır."}</p>
           </div>
           <div className="auth-tabs">
-            <button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setError(""); setInfo(""); }}>Giriş yap</button>
-            <button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setError(""); setInfo(""); }}>Kayıt ol</button>
+            <button className={mode === "login" ? "active" : ""} onClick={() => changeMode("login")}>Giriş yap</button>
+            <button className={mode === "register" ? "active" : ""} onClick={() => changeMode("register")}>Kayıt ol</button>
           </div>
           {error && <div className="form-alert error"><AlertCircle size={17} />{error}</div>}
           {info && <div className="form-alert success">{info}</div>}

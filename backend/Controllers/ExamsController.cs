@@ -13,16 +13,27 @@ public class ExamsController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> GetMyExams(CancellationToken cancellationToken)
     {
         var id = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var seats = await db.ExamSeats.AsNoTracking().Include(x => x.ExamSession).ThenInclude(x => x!.Course)
-            .Include(x => x.Room)
-            .Where(x => x.StudentId == id && x.ExamSession!.Durum == "Yayında")
-            .OrderBy(x => x.ExamSession!.Baslangic).ToListAsync(cancellationToken);
-        return Ok(seats.Select(x => new
+        var enrolledCourseIds = await db.Enrollments.AsNoTracking().Where(x => x.StudentId == id)
+            .Select(x => x.CourseId).ToListAsync(cancellationToken);
+        var exams = await db.ExamSessions.AsNoTracking().Where(x => x.Durum == "Yayında" && enrolledCourseIds.Contains(x.CourseId))
+            .Include(x => x.Course).Include(x => x.Koltuklar).ThenInclude(x => x.Room)
+            .OrderBy(x => x.Baslangic).ToListAsync(cancellationToken);
+        return Ok(exams.Select(exam =>
         {
-            id = x.ExamSessionId, dersKod = x.ExamSession!.Course!.Kod, dersAd = x.ExamSession.Course.Ad,
-            tarih = backend.Services.CampusClock.FromUtc(x.ExamSession!.Baslangic).ToString("dd.MM.yyyy"),
-            saat = $"{backend.Services.CampusClock.FromUtc(x.ExamSession.Baslangic):HH:mm} - {backend.Services.CampusClock.FromUtc(x.ExamSession.Bitis):HH:mm}",
-            salon = x.Room!.Ad, salonlar = x.Room.Ad, siraNo = x.SiraNo
+            var seat = exam.Koltuklar.FirstOrDefault(x => x.StudentId == id);
+            var startLocal = backend.Services.CampusClock.FromUtc(exam.Baslangic);
+            var endLocal = backend.Services.CampusClock.FromUtc(exam.Bitis);
+            return new
+            {
+                id = exam.Id, dersKod = exam.Course!.Kod, dersAd = exam.Course.Ad,
+                tarih = startLocal.ToString("dd.MM.yyyy"),
+                saat = $"{startLocal:HH:mm} - {endLocal:HH:mm}",
+                baslangicUtc = DateTime.SpecifyKind(exam.Baslangic, DateTimeKind.Utc),
+                bitisUtc = DateTime.SpecifyKind(exam.Bitis, DateTimeKind.Utc),
+                suresiDakika = (int)(exam.Bitis - exam.Baslangic).TotalMinutes,
+                salon = seat?.Room?.Ad ?? "Salon ve sıra ataması bekleniyor",
+                salonlar = seat?.Room?.Ad ?? "Atama bekleniyor", siraNo = seat?.SiraNo
+            };
         }));
     }
 }

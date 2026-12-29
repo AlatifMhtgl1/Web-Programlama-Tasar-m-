@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Building2,
   CalendarRange,
@@ -22,7 +22,14 @@ import {
 } from "lucide-react";
 import http from "../api/http";
 
+function normalizeSearch(value) {
+  return String(value || "").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replaceAll("ı", "i").replaceAll("ş", "s").replaceAll("ğ", "g").replaceAll("ü", "u").replaceAll("ö", "o").replaceAll("ç", "c");
+}
+
 export default function AdminPage({ user }) {
+  const dersFormRef = useRef(null);
+  const derslikFormRef = useRef(null);
   const manuelKullaniciSirasiAnahtari = `kampusakisi:admin-user-order:${user?.id ?? "admin"}`;
   const [sekme, setSekme] = useState("ders-donem"); // "ders-donem" | "veri-yukle" | "sinav-plani" | "raporlar"
   const [mesaj, setMesaj] = useState("");
@@ -133,7 +140,7 @@ export default function AdminPage({ user }) {
     if (loadedCount === results.length) setHata("");
     else if (loadedCount > 0) setHata("Bazı yönetim verileri yüklenemedi. Yeniden deneyebilir veya kullanılabilen bölümlerde devam edebilirsiniz.");
     else setHata("Yönetim API'sine ulaşılamadı. Veritabanı ve API çalıştığında yeniden deneyin.");
-  }, []);
+  }, [setSinavPlani]);
 
   useEffect(() => { void Promise.resolve().then(yonetimVerileriniYukle); }, [yonetimVerileriniYukle]);
 
@@ -142,11 +149,13 @@ export default function AdminPage({ user }) {
     setHata("");
   };
 
+  const sekmeDegistir = (nextTab) => { setSekme(nextTab); temizleUyari(); };
+
   const filtreliKullanicilar = useMemo(() => {
-    const query = kullaniciArama.trim().toLocaleLowerCase("tr-TR");
+    const query = normalizeSearch(kullaniciArama.trim());
     return kullanicilar.filter((account) => {
       const matchesQuery = !query || [account.adSoyad, account.email, account.ogrenciNo, account.rol]
-        .some((value) => String(value || "").toLocaleLowerCase("tr-TR").includes(query));
+        .some((value) => normalizeSearch(value).includes(query));
       const matchesRole = rolFiltresi === "hepsi" || account.rol === rolFiltresi;
       const matchesStatus = durumFiltresi === "hepsi" || (durumFiltresi === "etkin" ? account.aktif : !account.aktif);
       return matchesQuery && matchesRole && matchesStatus;
@@ -170,16 +179,16 @@ export default function AdminPage({ user }) {
   }, [kullanicilar, kullaniciArama, rolFiltresi, durumFiltresi, kullaniciSiralamasi, manuelKullaniciSirasi]);
 
   const filtreliDersler = useMemo(() => {
-    const query = dersArama.trim().toLocaleLowerCase("tr-TR");
+    const query = normalizeSearch(dersArama.trim());
     return dersler.filter((course) => {
       const matchesQuery = !query || [course.kod, course.ad, course.akademisyen]
-        .some((value) => String(value || "").toLocaleLowerCase("tr-TR").includes(query));
+        .some((value) => normalizeSearch(value).includes(query));
       const capacity = Number(course.kontenjan) || 0;
       const enrollment = Number(course.kayitliSayisi) || 0;
       const fillRate = capacity > 0 ? enrollment / capacity : 1;
       const matchesCapacity = kontenjanFiltresi === "hepsi" ||
         (kontenjanFiltresi === "yer-var" && enrollment < capacity) ||
-        (kontenjanFiltresi === "dolmak-uzere" && fillRate >= 0.8 && fillRate < 1) ||
+        (kontenjanFiltresi === "dolmak-uzere" && fillRate >= 0.8) ||
         (kontenjanFiltresi === "dolu" && enrollment >= capacity);
       return matchesQuery && matchesCapacity;
     });
@@ -190,7 +199,7 @@ export default function AdminPage({ user }) {
     const dolmakUzere = dersler.filter((course) => {
       const capacity = Number(course.kontenjan) || 0;
       const enrollment = Number(course.kayitliSayisi) || 0;
-      return capacity > 0 && enrollment < capacity && enrollment / capacity >= 0.8;
+      return capacity > 0 && enrollment / capacity >= 0.8;
     }).length;
     return {
       toplamKapasite: kapasite,
@@ -238,7 +247,7 @@ export default function AdminPage({ user }) {
     const slot = course.saatler?.[0] || {};
     setDersForm({ kod: course.kod, ad: course.ad, akademisyenId: String(course.akademisyenId), kontenjan: course.kontenjan,
       gun: slot.gun || "Pzt", baslangic: slot.baslangic || "09:00", bitis: slot.bitis || "11:00", derslik: slot.derslik || "" });
-    setDuzenlenenDersId(course.id); temizleUyari(); window.scrollTo({ top: 0, behavior: "smooth" });
+    setDuzenlenenDersId(course.id); temizleUyari(); requestAnimationFrame(() => dersFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
   };
 
   const handleDersSil = async () => {
@@ -249,6 +258,10 @@ export default function AdminPage({ user }) {
     try {
       await http.delete(`/admin/courses/${course.id}?confirm=true`);
       const { data } = await http.get("/admin/courses"); setDersler(data);
+      if (duzenlenenDersId === course.id) {
+        setDuzenlenenDersId(null);
+        setDersForm({ kod: "", ad: "", akademisyenId: "", kontenjan: 35, gun: "Pzt", baslangic: "09:00", bitis: "11:00", derslik: "" });
+      }
       await genelBakisYukle();
       setMesaj(`${course.kod} dersi silindi.`);
       setSilinecekDers(null);
@@ -289,6 +302,7 @@ export default function AdminPage({ user }) {
     try {
       await http.delete(`/admin/rooms/${room.id}`);
       const { data } = await http.get("/admin/rooms"); setSalonlar(data);
+      if (duzenlenenDerslikId === room.id) { setDuzenlenenDerslikId(null); setDerslikForm({ ad: "", kapasite: 40 }); }
       await genelBakisYukle();
       setDersForm((current) => ({ ...current, derslik: current.derslik === room.ad ? (data[0]?.ad || "") : current.derslik }));
       setMesaj(`${room.ad} dersliği silindi.`);
@@ -299,7 +313,7 @@ export default function AdminPage({ user }) {
     setDerslikForm({ ad: room.ad, kapasite: room.kapasite });
     setDuzenlenenDerslikId(room.id);
     temizleUyari();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    requestAnimationFrame(() => derslikFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
   };
 
   const handleRolDegistir = async (account, role, active = account.aktif) => {
@@ -436,8 +450,13 @@ export default function AdminPage({ user }) {
         headers: { "Content-Type": "multipart/form-data" },
       });
       if (data?.summary) setYuklemeOzeti(data.summary);
-      await genelBakisYukle();
-      setMesaj(`'${dosya.name}' dosyası işlendi.`);
+      await yonetimVerileriniYukle();
+      const summary = data?.summary;
+      if (summary?.atlanan > 0) {
+        setHata(`'${dosya.name}' dosyasında ${summary.atlanan} satır atlandı. Hata raporunu kontrol edin.`);
+      } else {
+        setMesaj(`'${dosya.name}' dosyası işlendi: ${summary?.eklenen || 0} eklendi, ${summary?.guncellenen || 0} güncellendi.`);
+      }
     } catch (err) {
       setHata(err.response?.data?.message || "İşlem tamamlanamadı. Sunucu bağlantısını kontrol edin.");
       return;
@@ -509,7 +528,7 @@ export default function AdminPage({ user }) {
         </div>
         <aside className="dashboard-hero-side">
           <small>YÖNETİM DURUMU</small>
-          <strong>{genelBakis.publishedExams ? "Sınav programı yayında" : "Planlama alanı hazır"}</strong>
+          <strong>{planDurumu === "Yayında" ? "Sınav programı yayında" : sinavPlani.length ? "Sınav planı taslak" : "Planlama alanı hazır"}</strong>
           <span>{genelBakis.courses} ders ve {genelBakis.rooms} derslik için yönetim araçları kullanılabilir.</span>
           <div className="admin-api-status-row">
             <span className={`dashboard-status ${apiDurumu === "kesik" || apiDurumu === "kismi" ? "closed" : ""} ${apiDurumu === "yukleniyor" ? "pending" : ""}`}>
@@ -531,10 +550,10 @@ export default function AdminPage({ user }) {
       </section>
 
       <div className="admin-tabbar" role="tablist" aria-label="Yönetim bölümleri">
-        <button type="button" role="tab" aria-selected={sekme === "ders-donem"} onClick={() => setSekme("ders-donem")} className={`admin-tab ${sekme === "ders-donem" ? "active" : ""}`}><BookOpen size={15} />Dersler & dönem</button>
-        <button type="button" role="tab" aria-selected={sekme === "veri-yukle"} onClick={() => setSekme("veri-yukle")} className={`admin-tab ${sekme === "veri-yukle" ? "active" : ""}`}><FileSpreadsheet size={15} />Veri aktarımı</button>
-        <button type="button" role="tab" aria-selected={sekme === "sinav-plani"} onClick={() => setSekme("sinav-plani")} className={`admin-tab ${sekme === "sinav-plani" ? "active" : ""}`}><CalendarRange size={15} />Sınav planı</button>
-        <button type="button" role="tab" aria-selected={sekme === "raporlar"} onClick={() => setSekme("raporlar")} className={`admin-tab ${sekme === "raporlar" ? "active" : ""}`}><Download size={15} />Raporlar</button>
+        <button type="button" role="tab" aria-selected={sekme === "ders-donem"} onClick={() => sekmeDegistir("ders-donem")} className={`admin-tab ${sekme === "ders-donem" ? "active" : ""}`}><BookOpen size={15} />Dersler & dönem</button>
+        <button type="button" role="tab" aria-selected={sekme === "veri-yukle"} onClick={() => sekmeDegistir("veri-yukle")} className={`admin-tab ${sekme === "veri-yukle" ? "active" : ""}`}><FileSpreadsheet size={15} />Veri aktarımı</button>
+        <button type="button" role="tab" aria-selected={sekme === "sinav-plani"} onClick={() => sekmeDegistir("sinav-plani")} className={`admin-tab ${sekme === "sinav-plani" ? "active" : ""}`}><CalendarRange size={15} />Sınav planı</button>
+        <button type="button" role="tab" aria-selected={sekme === "raporlar"} onClick={() => sekmeDegistir("raporlar")} className={`admin-tab ${sekme === "raporlar" ? "active" : ""}`}><Download size={15} />Raporlar</button>
       </div>
 
       {mesaj && (
@@ -553,7 +572,7 @@ export default function AdminPage({ user }) {
       {/* 1. DERS / DERSLİK / DÖNEM */}
       {sekme === "ders-donem" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <form onSubmit={handleDersEkle} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
+          <form ref={dersFormRef} onSubmit={handleDersEkle} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
             <h2 className="font-bold text-slate-800 text-base">{duzenlenenDersId ? "Dersi Düzenle" : "Ders Ekle"}</h2>
             <div className="grid grid-cols-2 gap-3">
               <input
@@ -587,7 +606,7 @@ export default function AdminPage({ user }) {
               >
                 <option value="Pzt">Pzt</option>
                 <option value="Sal">Sal</option>
-                <option value="Car">Car</option>
+                <option value="Çar">Çar</option>
                 <option value="Per">Per</option>
                 <option value="Cum">Cum</option>
               </select>
@@ -618,11 +637,11 @@ export default function AdminPage({ user }) {
               <button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg font-medium cursor-pointer">
                 {duzenlenenDersId ? "Değişiklikleri Kaydet" : "Dersi Kaydet"}
               </button>
-              {duzenlenenDersId && <button type="button" onClick={() => { setDuzenlenenDersId(null); setDersForm({ kod: "", ad: "", akademisyenId: dersForm.akademisyenId, kontenjan: 35, gun: "Pzt", baslangic: "09:00", bitis: "11:00", derslik: dersForm.derslik }); }} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 text-slate-700 cursor-pointer"><X className="w-4 h-4" /> Vazgeç</button>}
+              {duzenlenenDersId && <button type="button" onClick={() => { setDuzenlenenDersId(null); setDersForm({ kod: "", ad: "", akademisyenId: "", kontenjan: 35, gun: "Pzt", baslangic: "09:00", bitis: "11:00", derslik: "" }); }} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 text-slate-700 cursor-pointer"><X className="w-4 h-4" /> Vazgeç</button>}
             </div>
           </form>
 
-          <form onSubmit={handleDerslikEkle} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
+          <form ref={derslikFormRef} onSubmit={handleDerslikEkle} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
             <div className="flex items-center gap-2">
               <Building2 className="w-5 h-5 text-sky-600" />
               <h2 className="font-bold text-slate-800 text-base">{duzenlenenDerslikId ? "Dersliği Düzenle" : "Derslik Ekle"}</h2>
@@ -775,7 +794,7 @@ export default function AdminPage({ user }) {
             </form>
             <div className="admin-user-toolbar">
               <label className="course-search"><Search size={16} /><input value={kullaniciArama} onChange={(e) => setKullaniciArama(e.target.value)} placeholder="Ad, e-posta veya öğrenci numarası ara" aria-label="Kullanıcıları ara" /></label>
-              <select value={rolFiltresi} onChange={(e) => setRolFiltresi(e.target.value)} aria-label="Role göre filtrele"><option value="hepsi">Tüm roller</option><option value="Ogrenci">Öğrenciler</option><option value="Akademisyen">Akademisyenler</option><option value="Admin">Yöneticiler</option></select>
+              <select value={rolFiltresi} onChange={(e) => setRolFiltresi(e.target.value)} aria-label="Role göre filtrele"><option value="hepsi">Tüm roller</option><option value="Ogrenci">Öğrenciler</option><option value="Akademisyen">Akademisyenler</option><option value="Admin">Yöneticiler</option><option value="Test">Test kullanıcıları</option></select>
               <select value={durumFiltresi} onChange={(e) => setDurumFiltresi(e.target.value)} aria-label="Duruma göre filtrele"><option value="hepsi">Tüm durumlar</option><option value="etkin">Etkin hesaplar</option><option value="pasif">Devre dışı</option></select>
               <select value={kullaniciSiralamasi} onChange={(e) => setKullaniciSiralamasi(e.target.value)} aria-label="Hesap sıralaması"><option value="ad-asc">Ad (A–Z)</option><option value="ad-desc">Ad (Z–A)</option><option value="rol">Role göre</option><option value="manuel">Manuel (sürükle)</option></select>
             </div>

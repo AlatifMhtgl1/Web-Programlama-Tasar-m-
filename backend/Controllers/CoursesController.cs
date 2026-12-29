@@ -3,6 +3,7 @@ using backend.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using backend.Services;
 
 namespace backend.Controllers;
 
@@ -28,7 +29,7 @@ public class CoursesController(AppDbContext db) : ControllerBase
             {
                 c.Id, c.Kod, c.Ad, akademisyen = c.Akademisyen?.AdSoyad ?? "Atanmadı", c.Kontenjan,
                 kayitliSayisi = c.Kayitlar.Count, kayitliMi = student && c.Kayitlar.Any(k => k.StudentId == id),
-                saatler = c.Saatler.Select(s => new { s.Gun, s.Baslangic, s.Bitis, derslik = s.Room?.Ad ?? "-" })
+                saatler = c.Saatler.Select(s => new { Gun = ScheduleRules.NormalizeDay(s.Gun), s.Baslangic, s.Bitis, derslik = s.Room?.Ad ?? "-" })
             })
         });
     }
